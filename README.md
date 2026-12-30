@@ -13,7 +13,13 @@ Your mouse pointer, replaced by a little cat that runs after your mouse. Or a fo
 
 There is nothing else to install. The cat's icon sits next to the clock, and Control-Alt-Shift-C turns it on or off. To remove the app, quit it from that icon and delete the extracted folder.
 
-The app works offline. Quitting restores your normal pointer.
+The cat works offline. Quitting restores your normal pointer.
+
+### Updates
+
+Starting with 1.6.3 the tray menu has **Updates → Automatic updates**, on by default. Older installs need one manual upgrade. Quit the old copy and extract the new one to a writable folder. Your styles and preferences stay in your Windows profile.
+
+The app checks the latest stable [GitHub release](https://github.com/l-limon-l/cat-cursor/releases/latest) on startup and every 12 hours. It checks the Windows ZIP against the SHA-256 digest from GitHub and verifies the app name and version. It waits for 30 seconds without input, a visible, unlocked pointer and no full-screen app, open settings or tray menu before restarting. If the new process exits during startup, it restores the previous executable. To update on demand, use **Updates → Check for updates** and reopen the menu to install the download.
 
 ## What it does
 
@@ -21,14 +27,18 @@ The app works offline. Quitting restores your normal pointer.
 
 Clicks, scrolling, purring and dizzy falls have soft sound effects, and each animal has its own voice. Turn them on or off in the app's icon menu, or set the volume in the **Cursor** tab.
 
-The cat turns toward its destination, speeds up and slows down as it catches up. Its steps follow the distance it travels. It stays inside the edges of the desktop and can cross between adjacent monitors. Scroll either way to see a complete somersault. A continuous scroll plays one soft swish. In **Cursor**, you can replace the arrow with a dot, ring, cross or paw.
+The cat leaves room around the pointer. It reaches for the spot where you pressed the left, right or middle button, even if you move the mouse while it catches up. Its steps follow the distance it travels. It stays inside the edges of the desktop and can cross between adjacent monitors. Scroll either way to see a complete somersault. A continuous scroll plays one soft swish. In **Cursor**, you can replace the arrow with a dot, ring, cross or paw.
+
+After seven seconds of quiet, the cat can scoot a short distance on its bottom and look back. Move the mouse to call it back. Disable **Cursor → Wander near an idle pointer** to keep it beside you.
 
 In **Cursor → Go to the corner**, choose when the cat moves to the lower right of the display.
 
 - **When an app hides or locks the pointer** is on by default. It works in windowed games and in full screen. It ignores brief cursor changes.
 - **After 2 seconds idle in full screen** is off by default. Turn it on to let the cat leave a visible pointer in full-screen apps.
 
-Turn both off to keep the cat by the pointer. The Windows desktop and taskbar never trigger a trip to the corner. In the corner it naps, stretches, takes a short walk and plays with the selected toy, all silently. It comes back when the hidden pointer reappears or the visible pointer moves. You can turn naps off or select no toy.
+The Windows desktop and taskbar never trigger a trip to the corner. Turn both options off to disable trips altogether. The cat slows down as it arrives, sits for a few seconds, then picks a few things to do before napping. It can stretch, scurry, scoot, play or give a silent meow. It comes back when the hidden pointer reappears and unlocks or the visible pointer moves. You can turn naps off or select no toy.
+
+**Cursor → Hide in screenshots** is optional. It excludes the cat, trails and yarn from compatible screenshots and recordings on Windows 10 version 2004 or newer. Capture software that ignores the Windows setting can still record them.
 
 The cat taps its paws when Windows identifies a focused, editable text field. For short edits it stays seated and turns its head. As you keep typing, it walks along the line and sits down when you pause. If a field exposes no caret position, it watches above the pointer. The app checks focus, editability and caret coordinates without reading text or key codes. Turn off **Watch while I type** to keep the cat by the mouse.
 
@@ -40,9 +50,11 @@ It also has a ball of yarn you can throw around the screen (in the same menu).
 
 Leave the mouse alone for a few seconds and your cat starts to play. Pick its toy in the **Cursor** tab: a ball of yarn, a wind-up mouse, a feather, a plush fish, a surprise, or nothing.
 
-## 12 characters
+## 18 characters
 
 ![The built-in characters](docs/characters.png)
+
+Six heroes join the original twelve. Voltpaw leaves lightning, Emberfox fire, Frostbun snowflakes, Bouldor bouncing stones, Duskclaw smoke and Novahound stars. Run or tap to see a power. Pick a hero from **Style**, or give a pet your own combination of powers, colours and a cape in **Customize → Extras**. Select **None** under **Power** to turn off trails.
 
 ## Your language
 
@@ -73,12 +85,13 @@ The app stores settings, styles and custom languages under `%APPDATA%\Cat Cursor
 
 | File in `windows/` | Purpose |
 |---|---|
-| `Follower.cs` | Movement, typing and quiet time in the corner |
+| `Follower.cs`, `CornerRoutine.cs` | Movement, typing and quiet time in the corner |
 | `Overlay.cs`, `TextFocus.cs`, `DisplayArea.cs` | Input, editable fields, screen edges and the desktop overlay |
 | `Native.cs` | Windows APIs and pointer shapes |
 | `Pose.cs`, `Rig.cs` | Animation and skeleton |
 | `Renderer.cs`, `cat.hlsl` | GPU rendering |
-| `Style.cs`, `Toys.cs` | Characters and toys |
+| `Style.cs`, `Powers.cs`, `Toys.cs` | Characters, effects and toys |
+| `TrayMenu.cs`, `Updates.cs`, `ReleaseFeed.cs`, `UpdateInstall.cs` | Tray menu and portable updates |
 | `Studio.cs`, `Play.cs` | Settings and controls |
 | `Lang.cs` | Translations from `Languages/` |
 | `SelfTest.cs` | Logic, rendering and input checks |

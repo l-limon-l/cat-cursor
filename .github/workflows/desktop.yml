@@ -2,7 +2,7 @@ name: Tray and portable updates
 on:
   push:
     branches: [main, windows]
-    paths: ['windows/**', '.github/checks/Desktop.cs', '.github/workflows/desktop.yml']
+    paths: ['windows/**', '.github/checks/Desktop.cs', '.github/checks/Demo.cs', '.github/workflows/desktop.yml']
 permissions:
   contents: read
 jobs:
@@ -16,7 +16,7 @@ jobs:
         run: |
           dotnet build windows -c Release -o current -nologo -v q
           if ($LASTEXITCODE) { exit 1 }
-          Copy-Item .github/checks/Desktop.cs windows
+          Copy-Item .github/checks/Desktop.cs,.github/checks/Demo.cs windows
           dotnet build windows -c Release -o fixture -p:StartupObject=DesktopCheck -p:Version=0.1.0 -nologo -v q
           if ($LASTEXITCODE) { exit 1 }
           dotnet build windows -c Release -o broken -p:StartupObject=DesktopCheck -p:Version=8.0.0 -nologo -v q
@@ -62,6 +62,14 @@ jobs:
           $env:CATCURSOR_DIR = "$pwd\settings"
           $p = Start-Process "fixture/Cat Cursor.exe" -WorkingDirectory "$pwd\shots" -ArgumentList '--desktop' -PassThru
           if (!$p.WaitForExit(100000)) { $p.Kill(); throw 'Menu test hung' }
+          Get-Content shots/checks.txt
+          exit $p.ExitCode
+      - name: Render hero trails, cursor taps and corner movement
+        if: always()
+        run: |
+          $env:CATCURSOR_DIR = "$pwd\settings"
+          $p = Start-Process "fixture/Cat Cursor.exe" -WorkingDirectory "$pwd\shots" -ArgumentList '--demo' -PassThru
+          if (!$p.WaitForExit(120000)) { $p.Kill(); throw 'Demo render hung' }
           Get-Content shots/checks.txt
           exit $p.ExitCode
       - uses: actions/upload-artifact@v4

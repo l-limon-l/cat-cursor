@@ -168,7 +168,10 @@ sealed class Rig
             // and sends a wave along it as the hero picks up speed.
             for (int i = -1; i <= 1; i++)
             {
-                float wave = sin(time * (4 + 13 * wind) + i * 1.3f) * (0.6f + 4.4f * wind);
+                // Crossfade two continuous waves. Multiplying absolute time by
+                // a changing speed makes the fabric jitter after long sessions.
+                float phase = i * 1.3f;
+                float wave = .6f * (1-wind) * sin(time*4 + phase) + 5 * wind * sin(time*17 + phase);
                 var a = V3.Mix(pose.chest, pose.head, 0.3f) + new V3(-3, i * 7, 3);
                 var b = V3.Mix(pose.chest, pose.hip, 0.55f) + dorsal * (hr + 1.5f + 5 * wind) + new V3(0, i * 9, wave * 0.4f);
                 var c = pose.hip + dorsal * (hr + 0.5f + 9 * wind) - axis * (6 + 10 * wind) + new V3(0, i * 12, wave);

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Text;
 using System.Threading;
@@ -324,9 +325,56 @@ static class SelfTest
         }
     }
 
+    static void UpdatesTest()
+    {
+        byte[] Archive(string name)
+        {
+            using (var buffer = new MemoryStream())
+            {
+                using (var zip = new ZipArchive(buffer, ZipArchiveMode.Create, true))
+                using (var exe = zip.CreateEntry(name).Open()) exe.WriteByte(42);
+                return buffer.ToArray();
+            }
+        }
+        var current = new Version(1, 6, 3, 0);
+        int downloads = 0;
+        ReleaseFeed Read(string tag, bool preview = false, bool draft = false, bool corrupt = false,
+                         string entry = "Cat Cursor.exe", string repo = "l-limon-l/cat-cursor")
+        {
+            var zip = Archive(entry);
+            string digest;
+            using (var sha = System.Security.Cryptography.SHA256.Create())
+                digest = "sha256:" + BitConverter.ToString(sha.ComputeHash(zip)).Replace("-", "");
+            if (corrupt) zip[0] ^= 1;
+            var name = "Cat-Cursor-Windows.zip";
+            string url = $"https://github.com/{repo}/releases/download/{tag}/{name}";
+            var asset = new { name, browser_download_url = url, size = zip.Length, digest };
+            var json = new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(
+                new { tag_name = tag, prerelease = preview, draft, assets = new[] { asset } });
+            return ReleaseFeed.Check(current, (address, limit) =>
+            {
+                if (address.EndsWith("/latest")) return Encoding.UTF8.GetBytes(json);
+                downloads++; return zip;
+            });
+        }
+        bool Rejected(Func<ReleaseFeed> check)
+        {
+            try { check(); return false; }
+            catch (InvalidDataException) { return true; }
+        }
+        Check("no download for old, same, draft or preview releases",
+            Read("v1.6") == null && Read("v1.6.3") == null && Read("v2.0", draft:true) == null &&
+            Read("v2.0", preview:true) == null && Read("v2.0-beta") == null && downloads == 0);
+        Check("only our release asset is downloaded", Rejected(() => Read("v1.7", repo:"other/project")) && downloads == 0);
+        Check("rejects a damaged package", Rejected(() => Read("v1.7", corrupt:true)));
+        Check("rejects unexpected archive paths", Rejected(() => Read("v1.7", entry:"elsewhere/Cat Cursor.exe")));
+        var next = Read("v1.7");
+        Check("reads a verified newer Windows package", next.Version == new Version(1,7,0,0) && next.Exe.SequenceEqual(new byte[] {42}));
+    }
+
     public static bool Logic(string path)
     {
-        FullScreenTest(); MotionTest(); TypingTest(); EdgeTest(); PointerTest(); PowersTest();
+        FullScreenTest(); MotionTest(); TypingTest(); EdgeTest(); PointerTest(); PowersTest(); UpdatesTest();
         var f = Fresh(); Check("settles to idle", f.anim.act == Act.idle, f.anim.act);
         Check("rests near the pointer with a gap", f.gap > 26 && f.gap < 39, f.gap);
         foreach (var (n, x, y) in new[] { ("right", 900.0, 500.0), ("left", 100, 500), ("up", 500, 900), ("down", 500, 100) }) { f = Fresh(); var r = Go(0.6, f, (t, i) => At(x, y)); Check("runs " + n, r.Contains(Act.run)); Check("catches up " + n, M.hypot(f.pos.x - x, f.pos.y - y) < 45, f.gap); }

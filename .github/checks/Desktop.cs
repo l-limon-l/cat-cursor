@@ -130,6 +130,7 @@ static class DesktopCheck
     {
         try
         {
+            if (args.Contains("--demo")) { Demo.Render(); return 0; }
             if (!args.Contains("--desktop")) File.AppendAllText(Path.Combine(Store.Folder, "run.txt"), Program.Exe + " " + string.Join(" ", args) + Environment.NewLine);
             if (args.Contains("--desktop")) { TestDesktop(); return 0; }
             if (args.Contains("--updated")) return 20;  // deliberately broken candidate for the rollback test

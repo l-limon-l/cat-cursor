@@ -176,11 +176,13 @@ sealed class Follower
         else if (chasing) wanted = Rig.GroundHeading(to.x, to.y + (direct ? 0 : 1));
         else if (watching) wanted = watchRight ? -0.8f : -2.35f;
         else if (resting) wanted = Math.Abs(dx) > 0.01 ? (dx > 0 ? -0.1f : -PI + 0.1f) : -2.35f;
-        else if (strike) { /* Finish the swing facing the press, not the moving pointer. */ }
-        else if (m.edgeFacing != 0 && idle > 0.12) wanted = m.edgeFacing > 0 ? -0.52f : -PI + 0.52f;
-        else if (leash > reachLeash && moved > 0) wanted = Rig.GroundHeading(px, py);
-        // Settle facing the viewer, so the body never hides what the pointer is on for long.
-        else if (idle > 0.35 && !m.left && act != Act.fall && act != Act.purr) wanted = cos(wanted) <= 0 ? -2.35f : -0.8f;
+        else if (!strike)
+        {
+            // Finish a swing facing the press before following the moving pointer.
+            if (m.edgeFacing != 0 && idle > 0.12) wanted = m.edgeFacing > 0 ? -0.52f : -PI + 0.52f;
+            else if (leash > reachLeash && moved > 0) wanted = Rig.GroundHeading(px, py);
+            else if (idle > 0.35 && !m.left && act != Act.fall && act != Act.purr) wanted = cos(wanted) <= 0 ? -2.35f : -0.8f;
+        }
         bool locked = !resting && !watching && (act == Act.fall || act == Act.purr) && !anim.finished;
         if (!locked)
         {
