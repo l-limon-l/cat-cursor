@@ -74,6 +74,23 @@ sealed class Animator
     public float heading = -2.3f;   // ground angle; 0 = right, -pi/2 = towards the viewer
     public float phase;             // walk cycle
     public float gait = 1.3f;       // cycles per second, set by the follower
+    float stride = 90, walkReach = 11;
+    public void Travel(float speed)
+    {
+        // Advance by the distance under the paws. At high speeds lengthen the
+        // airborne part of a bound instead of cycling ever faster.
+        if (act == Act.run)
+        {
+            gait = min(5.4f, 1.5f + speed / 185);
+            stride = max(60, speed / gait);
+        }
+        else if (act == Act.walk || act == Act.drag)
+        {
+            gait = min(3.5f, speed / 40);
+            walkReach = gait > 0 ? min(14, speed / gait * 0.275f) : 0;
+        }
+        else gait = act == Act.fall ? 3.4f : 1.1f;
+    }
     public bool held;               // button still down: keep the paw on the ground
     // Wind up, complete exactly one turn in the air, and plant the paws before another turn.
     public float rollDuration = 0.56f, rollDirection = 1, loudness = 0.7f;
@@ -129,6 +146,16 @@ sealed class Animator
         if (act != Act.roll && abs(pose.rollY) > PI) { pose.rollY = wrapAngle(pose.rollY); motion.rollY = 0; }
         var goal = target();
         Pose.Spring(ref pose, ref motion, goal, rate, min(dt, 0.05f));
+        if (act == Act.walk || act == Act.run || act == Act.drag)
+        {
+            // Springs soften the change of pose, then release the paws so a planted
+            // foot doesn't lag or float above the floor during the support phase.
+            float contact = smooth(t / 0.085f);
+            void Plant(ref V3 paw, ref V3 v, V3 at) { paw = V3.Mix(paw, at, contact); v *= 1 - contact; }
+            Plant(ref pose.hl, ref motion.hl, goal.hl); Plant(ref pose.hr, ref motion.hr, goal.hr);
+            if (act != Act.drag) { Plant(ref pose.fl, ref motion.fl, goal.fl); Plant(ref pose.fr, ref motion.fr, goal.fr); }
+            pose.lift += (goal.lift - pose.lift) * contact; motion.lift *= 1 - contact;
+        }
         if (act == Act.roll) { pose.rollY = goal.rollY; motion.rollY = 0; }
         pose.squash = clamp(pose.squash, -0.22f, 0.2f); pose.eyeOpen = clamp01(pose.eyeOpen); pose.mouth = max(0, pose.mouth); pose.tuck = clamp01(pose.tuck);
         pose.earBack = clamp(pose.earBack, -0.15f, 1);
@@ -155,10 +182,10 @@ sealed class Animator
     public float spin => act == Act.purr ? smooth(t / 2) * 2 * PI : act == Act.fall ? smooth(t / 0.8f) * 4 * PI : 0;
     float viewSide => cos(heading) <= 0 ? 1 : -1;
 
-    V3 foot(float p, float amp, float lift) {
+    V3 foot(float p, float amp, float lift, float support = 0.55f) {
         p = frac(p);
-        if (p < 0.55f) { return new V3(amp * (1 - 2 * p / 0.55f), 0, 0); }
-        float q = (p - 0.55f) / 0.45f;
+        if (p < support) { return new V3(amp * (1 - 2 * p / support), 0, 0); }
+        float q = (p - support) / (1 - support);
         return new V3(amp * (-1 + 2 * smooth(q)), 0, lift * sin(PI * q));
     }
 
@@ -265,7 +292,7 @@ sealed class Animator
     }
 
     void walk(ref Pose p) {
-        float a = 11, w = phase * 2 * PI;
+        float a = walkReach, w = phase * 2 * PI;
         p.fl += foot(phase, a, 8); p.hr += foot(phase + 0.08f, a, 7); p.fr += foot(phase + 0.5f, a, 8); p.hl += foot(phase + 0.58f, a, 7);
         float bob = sin(w * 2) * 1.6f;
         p.hip.z += bob; p.chest.z -= bob * 0.6f; p.head.z -= bob * 0.5f; p.head.x += sin(w * 2 + 0.6f) * 0.9f;
@@ -273,11 +300,16 @@ sealed class Animator
         p.tailUp = 0.95f + sin(w * 2) * 0.07f; p.tailSide = sin(w) * 0.32f; p.tailCurl = 0.15f; p.tailWave = 0.14f; p.squash = sin(w * 2 + 0.5f) * 0.022f; p.headRoll = sin(w) * 0.045f;
     }
     void run(ref Pose p) {
-        float w = phase * 2 * PI, s = sin(w), c = cos(w);
+        float w = phase * 2 * PI, s = cos(w + 0.6f), c = sin(w);
+        float support = clamp(38 / stride, 0.12f, 0.38f), reach = min(19, stride * support / 2);
         p.hip = new V3(-18 - s * 4, 0, 29 + c * 4); p.chest = new V3(12 + s * 4, 0, 30 - c * 3); p.head = new V3(27 + s * 3, 0, 50 - c * 2.5f);
-        p.lift = max(0, s) * 7;
-        p.fl = new V3(14 + s * 20, 6, 5 + max(0, c) * 9); p.fr = new V3(14 + sin(w - 0.5f) * 20, -6, 5 + max(0, cos(w - 0.5f)) * 9);
-        p.hl = new V3(-17 - s * 19, 6.5f, 5 + max(0, -c) * 7); p.hr = new V3(-17 - sin(w - 0.4f) * 19, -6.5f, 5 + max(0, -cos(w - 0.4f)) * 7);
+        // Forepaws land first, then hind paws push off. Lift only between contacts.
+        float flight = clamp01((frac(phase) - 0.55f - support) / (0.45f - support));
+        p.lift = 5 * sin(PI * flight) * sin(PI * flight);
+        p.fl = new V3(14, 6, 5) + foot(phase, reach, 13, support);
+        p.fr = new V3(14, -6, 5) + foot(phase - 0.05f, reach, 13, support);
+        p.hl = new V3(-17, 6.5f, 5) + foot(phase + 0.5f, reach, 10, support);
+        p.hr = new V3(-17, -6.5f, 5) + foot(phase + 0.45f, reach, 10, support);
         p.squash = s * 0.05f; p.tailUp = 0.6f + c * 0.2f; p.tailCurl = 0.07f + s * 0.05f; p.tailWave = 0.16f; p.earBack = 0.35f; p.hipR = 13.5f; p.chestR = 12.5f;
     }
     void sit(ref Pose p) {

@@ -36,6 +36,9 @@ sealed class Rig
     const float camS = 0.42f, camC = 0.9075f;       // camera looks down about 25 degrees
     public static V2 ProjectGround(float x, float y) => new V2(x, y * camS);
 
+    public static float GroundHeading(double x, double y) => (float)Math.Atan2(y / camS, x);
+    public static double GroundDistance(double x, double y) => hypot(x, y / camS);
+
     readonly RigFrame o = new RigFrame();
     readonly Pose pose; readonly float ch, sh, cx, sx, cy, sy; readonly bool rolling;
     V3 F, L, U; float hs;

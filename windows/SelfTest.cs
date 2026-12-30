@@ -29,16 +29,28 @@ static class SelfTest
         cursor.flags = 2; Check("suppressed Windows cursor", FullScreen.Hidden(cursor));
         cursor.flags = 1; cursor.cursor = IntPtr.Zero; Check("game removed the cursor", FullScreen.Hidden(cursor));
 
-        var a = new FullScreen(); var m = At(-960, -640);
-        Check("a windowed game can hide the cursor", a.ShouldRest(false, true, m, 0));
+        var settings = new Settings(); var a = new FullScreen(settings); var m = At(-960, -640);
+        Check("ignore a brief cursor change", !a.ShouldRest(false, true, m, 0) && !a.ShouldRest(false, false, m, 0.05));
+        Check("a windowed game can hide the cursor", !a.ShouldRest(false, true, m, 0.1) && a.ShouldRest(false, true, m, 0.3));
         Check("return immediately in a window", !a.ShouldRest(false, false, m, 0.5));
-        Check("rest immediately when the game hides the cursor", a.ShouldRest(true, true, m, 1));
+        Check("lock takes effect without waiting", a.ShouldRest(false, false, m, 0.6, locked: true));
+        settings.cornerCapture = false;
+        Check("capture is optional", !a.ShouldRest(true, true, m, 0.9, locked: true));
+        settings.cornerCapture = true;
+        a.Reset();
+        Check("rest when the game hides the cursor", !a.ShouldRest(true, true, m, 1) && a.ShouldRest(true, true, m, 1.2));
+        Check("visible pointer stays put by default", !a.ShouldRest(true, false, m, 2) && !a.ShouldRest(true, false, m, 9));
+        settings.cornerIdle = true;
         Check("visible cursor wakes the cat", !a.ShouldRest(true, false, m, 10));
         Check("wait for two seconds of inactivity", !a.ShouldRest(true, false, m, 11.99) && a.ShouldRest(true, false, m, 12));
         m.p.x++; Check("movement wakes the cat", !a.ShouldRest(true, false, m, 13));
         m.scroll = 1; Check("scrolling keeps the cat awake", !a.ShouldRest(true, false, m, 16));
         m.leftClicks = 1; m.volume = 0.5f; m.typed = true;
-        Check("game input does not wake a hidden pointer", a.ShouldRest(true, true, m, 17));
+        Check("game input does not wake a hidden pointer", !a.ShouldRest(true, true, m, 17) && a.ShouldRest(true, true, m, 17.2));
+        Check("desktop and taskbar never park the cat",
+            FullScreen.IsShell("Progman") && FullScreen.IsShell("WorkerW") && FullScreen.IsShell("Shell_TrayWnd") &&
+            !FullScreen.IsShell("CabinetWClass") && !a.ShouldRest(true, true, m, 18, locked: true, desktop: true) &&
+            !a.ShouldRest(true, false, At(0, 0), 19, desktop: true) && !a.ShouldRest(true, false, At(0, 0), 24, desktop: true));
 
         var f = Fresh(); f.toy = Plaything.yarn; f.jump(m.p);
         var edge = new P2(screen.r, -screen.b);
@@ -64,9 +76,95 @@ static class SelfTest
         Check("returns to the real cursor without replaying clicks", moves.Contains(Act.run) && !moves.Contains(Act.leftPaw) && f.gap < 45 && f.anim.act == Act.idle);
     }
 
+    static void MotionTest()
+    {
+        foreach (int fps in new[] { 30, 60, 144 })
+        {
+            var f = Fresh();
+            double dt = 1.0 / fps, worstAngle = 0;
+            for (int i = 0; i < fps; i++)
+            {
+                // The mouse turns north while the cat is still far to its left.
+                double t = i * dt;
+                var prev = f.pos;
+                f.step(dt, At(2100, 500 + Math.Max(0, t - 0.45) * 460));
+                if (t < 0.35) continue;
+                var facing = Rig.ProjectGround(M.cos(f.anim.heading), M.sin(f.anim.heading));
+                double mismatch = Math.Atan2(facing.y, facing.x) - Math.Atan2(f.pos.y - prev.y, f.pos.x - prev.x);
+                worstAngle = Math.Max(worstAngle, Math.Abs(M.wrapAngle((float)mismatch)));
+            }
+            Check("faces the chase path at " + fps + " fps", worstAngle < 0.12, $"{worstAngle * 180 / Math.PI:0.0} degrees");
+
+            foreach (double v in new[] { 65.0, 310 })
+            {
+                f = Fresh(); double slip = 0; int planted = 0;
+                double lastX = 0; bool support = false;
+                for (int i = 0; i < 2 * fps; i++)
+                {
+                    f.step(dt, At(500 + v * i * dt, 500));
+                    var p = f.anim.pose;
+                    bool down = i > fps && p.fl.z < 5.01 && p.lift < 0.01;
+                    double x = f.pos.x + p.fl.x * (1 - p.squash * 0.5) * f.size;
+                    if (down && support) { slip = Math.Max(slip, Math.Abs(x - lastX)); planted++; }
+                    support = down; lastX = x;
+                }
+                Check($"planted paw at {v} units/s and {fps} fps", planted > 1 && slip < 0.8, $"{planted} contacts, {slip:0.00} px drift");
+            }
+        }
+        var input = At(500, 500); input.typed = true;
+        var a = new FullScreen(new Settings());
+        Check("short hidden intervals during editing do not start a chase",
+            !a.ShouldRest(false, false, input, 0, textCursor: true) && !a.ShouldRest(false, true, input, 0.05) &&
+            !a.ShouldRest(false, true, input, 0.4) && a.ShouldRest(false, true, input, 0.5, locked: true));
+        var cat = Fresh();
+        Check("a key without a field never starts typing", !Go(2, cat, (t, i) => input).Contains(Act.typing));
+        input.WatchBeside(new P2(700, 500), new P2(), new P2(1300, 900), cat.size);
+        Go(1, cat, (t, i) => input); var seat = cat.pos;
+        var acts = Go(1.2, cat, (t, i) => {
+            var k = input;
+            if (i % 2 == 0) k.WatchBeside(k.p, new P2(), new P2(1300, 900), cat.size, false);
+            else k.WatchBeside(new P2(700 + i / 4, 500), new P2(), new P2(1300, 900), cat.size);
+            return k;
+        });
+        Check("small edits and missing caret samples stay seated", acts.SetEquals(new[] { Act.typing }) && M.hypot(cat.pos.x - seat.x, cat.pos.y - seat.y) < 1);
+    }
+
+    static void EdgeTest()
+    {
+        var bounds = new Rectangle(-1920, -200, 1920, 1080);
+        var screen = new DisplayArea(bounds);
+        var screens = new DisplayArea(bounds, new Rectangle(0, 0, 1280, 720));
+        var stacked = new DisplayArea(bounds, new Rectangle(-1920, 880, 1920, 1080));
+        var style = Style.Builtins[0].Copy(); style.accessory = Accessory.santa; style.tail = 1.3f;
+        var a = new Animator(); bool inside = true;
+        foreach (var act in new[] { Act.idle, Act.walk, Act.run, Act.roll, Act.sleep, Act.fall, Act.typing })
+        for (int i = 0; i < 24; i++)
+        {
+            a.heading = M.PI * i / 12; a.play(act); a.seek(i / 20f);
+            var frame = Still.Frame(a, style);
+            foreach (double scale in new[] { 0.36, 0.72, 1.5, 3.0 })
+            foreach (int x in new[] { bounds.Left, bounds.Right - 1 }) foreach (int y in new[] { bounds.Top, bounds.Bottom - 1 })
+            {
+                var feet = screen.Fit(new P2(x, y), scale, frame, false);
+                bool Visible(V4 p)
+                {
+                    double r = (p.w + frame.u.p1.y) * scale;
+                    double px = feet.x + (p.x - Rig.OriginX) * scale, py = feet.y - (p.y - Rig.OriginY) * scale;
+                    return px - r >= bounds.Left && px + r <= bounds.Right && py - r >= bounds.Top && py + r <= bounds.Bottom;
+                }
+                inside &= frame.prims.All(q => Visible(q.a) && Visible(q.b));
+            }
+        }
+        Check("hat, tail and paws inside all four corners at every scale", inside);
+        var cat = Still.Frame(a, style);
+        Check("cross a shared edge without jumping", screens.Fit(new P2(0, 300), 1, cat, false).x == 0 &&
+            stacked.Fit(new P2(-600, 880), 1, cat, false).y == 880);
+        Check("keep clear of gaps between offset monitors", screens.Fit(new P2(-2, -100), 1, cat, false).x <= -50);
+    }
+
     public static bool Logic(string path)
     {
-        FullScreenTest();
+        FullScreenTest(); MotionTest(); EdgeTest();
         var f = Fresh(); Check("settles to idle", f.anim.act == Act.idle, f.anim.act);
         var paw = Rig.ProjectGround(M.cos(f.anim.heading) * 33, M.sin(f.anim.heading) * 33);
         Check("paws rest on the pointer", M.hypot(f.pos.x + paw.x * 0.72 - 500, f.pos.y + paw.y * 0.72 - 501) < 2);
@@ -141,7 +239,9 @@ static class SelfTest
         for (int i = 0; i < 200; i++) { var r = Style.Surprise(); if (Style.FromJson(js.Deserialize<Dictionary<string, object>>(js.Serialize(r.ToJson()))).Key != r.Key) lost++; } Check("styles survive saving", lost == 0, lost);
         var imported = Style.FromJson(js.Deserialize<Dictionary<string, object>>("{\"id\":\"X\",\"name\":\"Imported\",\"animal\":\"fox\",\"pattern\":2,\"accessory\":\"bow\",\"fluff\":2.4000000953674316,\"nose\":true,\"emoji\":\"\U0001F438\"}")); Check("reads a saved style with a numeric pattern", imported.animal == Animal.fox && imported.pattern == Pattern.tuxedo && imported.accessory == Accessory.bow && imported.nose);
         var a1 = new Model(); a1.set.marker = CursorMark.paw; a1.set.watchTyping = false; a1.set.sounds = false; a1.set.soundVolume = 0.3; a1.Select("marmalade"); a1.Edit(x => x.fur = "3366FF"); a1.Edit(x => x.name = "Blue"); Check("editing a built-in makes one copy", a1.custom.Count == 1 && a1.Current.name == "Blue" && Style.Builtins[1].fur == "F08C2E");
-        a1.Save(); var b1 = new Model(); Check("pointer and typing settings survive a restart", b1.set.marker == CursorMark.paw && !b1.set.watchTyping); Check("settings and styles survive a restart", b1.custom.Count == 1 && b1.Current.Key == a1.Current.Key && !b1.set.sounds && b1.set.soundVolume == 0.3); b1.Remove(b1.Current); Check("delete falls back to Midnight", b1.custom.Count == 0 && b1.Current.id == "midnight"); b1.Save();
+        a1.set.cornerIdle = true; a1.set.cornerCapture = false;
+        a1.Save(); var b1 = new Model(); Check("corner preferences survive a restart", b1.set.cornerIdle && !b1.set.cornerCapture);
+        Check("pointer and typing settings survive a restart", b1.set.marker == CursorMark.paw && !b1.set.watchTyping); Check("settings and styles survive a restart", b1.custom.Count == 1 && b1.Current.Key == a1.Current.Key && !b1.set.sounds && b1.set.soundVolume == 0.3); b1.Remove(b1.Current); Check("delete falls back to Midnight", b1.custom.Count == 0 && b1.Current.id == "midnight"); b1.Save();
         var en = Lang.English.texts; var ids = Lang.All.Where(l => l.file == null).Select(l => l.id).ToArray(); Check("ships five languages", new[] { "en", "zh-Hans", "fr", "ja", "es" }.All(ids.Contains), string.Join(" ", ids));
         foreach (var l in Lang.All.Where(l => l.file == null && l.id != "en")) { var gone = en.Keys.Where(k => Language.Base(k) == k && !l.texts.ContainsKey(k)).ToArray(); Check(l.code + " is complete", gone.Length == 0, string.Join(" ", gone)); }
         var need = Enum.GetNames(typeof(Act)).Select(x => "move." + x).Concat(Enum.GetNames(typeof(CursorMark)).Select(x => "marker." + x)).Concat(Enum.GetNames(typeof(Plaything)).Select(x => "toy." + x)).Concat(Enum.GetNames(typeof(Animal)).Select(x => "animal." + x)).Concat(Enum.GetNames(typeof(Pattern)).Select(x => "pattern." + x)).Concat(Enum.GetNames(typeof(Accessory)).Select(x => "wear." + x)).Concat(Style.Builtins.Select(x => "style." + x.id)).Where(k => !en.ContainsKey(k)).ToArray(); Check("every move and style has a text", need.Length == 0, string.Join(" ", need));
@@ -162,6 +262,39 @@ static class SelfTest
     sealed class Box { public MouseSample m; }
 
     static void Shot(string path) { var b = System.Windows.Forms.Screen.PrimaryScreen.Bounds; using (var i = new Bitmap(b.Width, b.Height)) { using (var g = Graphics.FromImage(i)) g.CopyFromScreen(b.X, b.Y, 0, 0, b.Size); i.Save(path, ImageFormat.Png); } }
+
+    // Deterministic sequence rendered by the same Direct3D path as the live overlay.
+    // Capturing the small layer and its position keeps the test artifact compact.
+    static void MotionFrames(string dir)
+    {
+        dir = Directory.CreateDirectory(Path.Combine(dir, "motion")).FullName;
+        var screen = new DisplayArea(new Rectangle(0, 0, 960, 420));
+        var style = Style.Builtins[0].Copy(); style.accessory = Accessory.santa;
+        var f = new Follower(); f.jump(new P2(100, -255));
+        using (var pos = new StreamWriter(Path.Combine(dir, "position.csv")))
+        using (var layer = new Surface(241, 221))
+        for (int i = 0; i < 360; i++)
+        {
+            double t = i / 60.0;
+            var m = At(125 + Math.Min(220, t * 145), -255);
+            if (t >= 1.6) m.p = new P2(920, -255 + Math.Min(253, (t - 1.6) * 430));
+            if (t >= 2.65) m.p = new P2(1, -375);
+            if (t >= 3.9) m.p = new P2(490, -250);
+            if (t >= 4.55 && i % 9 == 0)
+            {
+                m.typed = true;
+                m.WatchBeside(new P2(535 + (i - 273) / 9 * 6, -250), new P2(0, -420), new P2(960, 0), f.size);
+            }
+            f.step(1.0 / 60, m);
+            var frame = Still.Frame(f.anim, style);
+            var p = screen.Fit(new P2(f.pos.x, -f.pos.y), 1, frame, false);
+            double x0 = p.x - Rig.OriginX, y0 = p.y + Rig.OriginY;
+            int x = (int)Math.Floor(x0), bottom = (int)Math.Ceiling(y0);
+            Still.Live(layer, f.anim, style, 1, (float)(x - x0), (float)(y0 - bottom), frame: frame);
+            layer.bmp.Save(Path.Combine(dir, $"{i:000}.png"), ImageFormat.Png);
+            pos.WriteLine($"{i},{x},{bottom - layer.h},{(int)m.p.x},{(int)-m.p.y},{f.anim.act}");
+        }
+    }
 
     /// Puts the real overlay on the real screen, first with a scripted pointer, then with simulated mouse input.
     public static bool Screen(string dir)
@@ -205,7 +338,25 @@ static class SelfTest
         void Key() { foreach (int up in new[] { 0, 2 }) Native.SendInput(1, new[] { new Native.MOUSEINPUT { type = (IntPtr)1, dx = 0x10, dy = up } }, System.Runtime.InteropServices.Marshal.SizeOf(typeof(Native.MOUSEINPUT))); }
         bool Soon(Func<bool> f) => SpinWait.SpinUntil(() => { Thread.Sleep(30); return f(); }, 3000);
         Check("asks Windows what it may hear", Reach.Now() == Hearing.all, Reach.Now());
-        Key(); Check("the cat watches typing", Soon(() => Saw(Act.typing))); Check("typing keeps the marker visible", SystemPointer.Fingerprint() == dot);
+        using (var form = new System.Windows.Forms.Form())
+        using (var button = new System.Windows.Forms.Button())
+        using (var field = new System.Windows.Forms.TextBox { Top = 45 })
+        {
+            form.Controls.Add(button); form.Controls.Add(field); form.Show(); form.Activate();
+            void Pump(int ms)
+            {
+                var until = DateTime.UtcNow.AddMilliseconds(ms);
+                while (DateTime.UtcNow < until) { System.Windows.Forms.Application.DoEvents(); Thread.Sleep(10); }
+            }
+            button.Focus(); Pump(500); lock (seen) seen.Clear();
+            Key(); Pump(950); Check("no typing on a button", button.Focused && !Saw(Act.typing));
+            field.ReadOnly = true; field.Focus(); Pump(300);
+            Key(); Pump(650); Check("no typing in a read-only field", field.Focused && !Saw(Act.typing));
+            field.ReadOnly = false; field.Focus(); Pump(300);
+            System.Windows.Forms.SendKeys.SendWait("abc"); Pump(1200);
+            Check("the cat watches a writable field", field.Text == "abc" && Saw(Act.typing));
+            Check("typing keeps the marker visible", SystemPointer.Fingerprint() == dot);
+        }
         var shapes = new HashSet<long> { dot };
         foreach (var marker in new[] { CursorMark.ring, CursorMark.cross, CursorMark.paw })
         {
@@ -218,6 +369,7 @@ static class SelfTest
         o.hearing = () => Hearing.elsewhere; Check("the permission screen gets the normal arrow", Soon(() => SystemPointer.Fingerprint() == arrow));
         o.hearing = () => Hearing.all; Check("and the dot returns after it", Soon(() => SystemPointer.Fingerprint() == dot));
         o.Stop(); Check("gives the arrow back", SystemPointer.Fingerprint() == arrow); Check("no errors", o.failed == null, o.failed);
+        if (ok) MotionFrames(dir);
         File.WriteAllText(Path.Combine(dir, "screen.txt"), log.ToString()); return ok;
     }
 

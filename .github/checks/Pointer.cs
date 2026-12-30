@@ -38,7 +38,7 @@ public static class PointerCheck
         else if (Math.Abs(Cursor.Position.X-x)>55 || Math.Abs(Cursor.Position.Y-y)>55) throw new Exception("Did not follow the pointer");
     }
 
-    public static void Run()
+    public static void Run(bool idle)
     {
         var screen = Screen.PrimaryScreen.Bounds;
         var center = new Point(screen.Width/2, screen.Height/2);
@@ -46,6 +46,13 @@ public static class PointerCheck
         {
             game.Show(); game.Activate(); Cursor.Position = center; Wait(1000);
             Check(game, "Visible pointer", false, false);
+            if (idle)
+            {
+                Wait(3200); Check(game, "Opt-in idle timer", false, true);
+                Cursor.Position = new Point(center.X + 50, center.Y); Wait(1400);
+                Check(game, "Visible pointer wakes the cat", false, false);
+                return;
+            }
             Cursor.Hide();
             try
             {
@@ -54,7 +61,7 @@ public static class PointerCheck
             }
             finally { Cursor.Show(); }
             Wait(1500); Check(game, "Pointer shown", false, false);
-            Wait(3600); Check(game, "Idle in full screen", false, true);
+            Wait(3600); Check(game, "Visible pointer stays put by default", false, false);
             Cursor.Position = center; Wait(1500); Check(game, "Mouse moved", false, false);
             Wait(2600);
             game.Bounds = Rectangle.Inflate(screen, -60, -60);
@@ -77,6 +84,18 @@ public static class PointerCheck
             }
             finally { Cursor.Clip = Rectangle.Empty; }
             Wait(1800); Check(game, "Pointer unlocked in a window", false, false);
+            foreach (int x in new[] {screen.Left, screen.Right - 1})
+            foreach (int y in new[] {screen.Top, screen.Bottom - 1})
+            {
+                Cursor.Position = new Point(x, y); Wait(1900);
+                Rect r;
+                if (!GetWindowRect(FindWindow(null, "Cat Cursor layer"), out r)) throw new Exception("Missing cat");
+                int fx = (r.left+r.right)/2, fy = r.bottom-(r.bottom-r.top)*58/220;
+                Console.WriteLine("At edge ({0},{1}), feet ({2},{3})", x,y,fx,fy);
+                if (fx<screen.Left+32 || fx>screen.Right-32 || fy<screen.Top+60 || fy>screen.Bottom-13 ||
+                    Math.Abs(fx-x)>130 || Math.Abs(fy-y)>150) throw new Exception("Cat left the visible screen or lost the cursor");
+            }
+            Cursor.Position = center;
         }
     }
 }

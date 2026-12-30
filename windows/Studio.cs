@@ -378,6 +378,9 @@ sealed class Studio : Window
         dot = Check(L("cursor.dot"), () => c.showDot, v => { c.showDot = v; model.SaveSoon(); Fill(); }); dot.IsEnabled = c.hidePointer;
         MarkerTiles();
         Check(L("cursor.typing"), () => c.watchTyping, v => { c.watchTyping = v; model.SaveSoon(); }); Check(L("cursor.naps"), () => c.naps, v => { c.naps = v; model.SaveSoon(); }); Line();
+        Head(L("cursor.corner"));
+        Check(L("cursor.cornerCapture"), () => c.cornerCapture, v => { c.cornerCapture = v; model.SaveSoon(); });
+        Check(L("cursor.cornerIdle"), () => c.cornerIdle, v => { c.cornerIdle = v; model.SaveSoon(); }); Line();
         Check(L("cursor.sounds"), () => c.sounds, v => { c.sounds = v; vol.IsEnabled = v; model.SaveSoon(); model.Sound(Act.meow); });
         vol = Level(L("cursor.volume"), "volume", 0.05, 1, () => c.soundVolume, v => { c.soundVolume = v; model.Sound(Act.meow); }); vol.IsEnabled = c.sounds; Line();
         Check(L("cursor.login"), () => model.AtLogin, v => { try { model.AtLogin = v; } catch (Exception e) when (e is UnauthorizedAccessException || e is System.Security.SecurityException) { System.Windows.MessageBox.Show(this, L("cursor.loginRefused", "reason", e.Message), "Cat Cursor"); } Fill(); }); Line();

@@ -15,13 +15,16 @@ struct MouseSample
     public float? volume;                               // set when the volume just changed
     public bool busy, small, typed;
     public P2? watch;     // safe place to sit beside the caret, in screen points
-    public bool faceRight;
+    public bool faceRight, hasCaret;
 
-    public void WatchBeside(P2 anchor, P2 lower, P2 upper, double k)
+    public void WatchBeside(P2 anchor, P2 lower, P2 upper, double k, bool caret = true)
     {
+        hasCaret = caret;
         faceRight = anchor.x - lower.x > 110 * k;
         double x = anchor.x + (faceRight ? -55 : 55) * k;
-        double y = upper.y - anchor.y > 120 * k + 8 ? anchor.y + 32 * k + 8 : anchor.y - 96 * k - 24;
+        // A mouse fallback can be below the baseline, unlike the top of a real caret.
+        double above = 32 * k + (caret ? 8 : 38);
+        double y = upper.y - anchor.y > 88 * k + above ? anchor.y + above : anchor.y - 96 * k - 24;
         watch = new P2(Math.Max(lower.x + 55 * k, Math.Min(upper.x - 55 * k, x)),
                        Math.Max(lower.y + 32 * k, Math.Min(upper.y - 85 * k, y)));
     }
@@ -44,7 +47,10 @@ sealed class Follower
     readonly List<(double at, double speed)> reversals = new List<(double, double)>();
 
     double cornerTime, speedLimit, watchUntil, scrollAmount;
+    public const double WatchTime = 1.65;
     public bool Watching { get; private set; }
+    public void StopWatching() { watchUntil = 0; Watching = false; }
+    bool watchingCaret;
     P2 watchSpot;
     float watchHeading;
 
@@ -79,8 +85,14 @@ sealed class Follower
         if (idle == 0 || m.left || m.right || m.other || m.volume != null) watchUntil = 0;
         else if (m.typed && m.watch is P2 focus)
         {
-            watchSpot = focus; watchUntil = clock + 1.65; anim.KeyBeat();
-            watchHeading = m.faceRight ? -0.8f : -2.35f;
+            // Stay seated through small edits and missing caret samples.
+            if (clock >= watchUntil || m.hasCaret && (!watchingCaret || Math.Abs(focus.x - watchSpot.x) > 44 * size ||
+                                                      Math.Abs(focus.y - watchSpot.y) > 10 * size))
+            {
+                watchSpot = focus; watchingCaret = m.hasCaret;
+                watchHeading = m.faceRight ? -0.8f : -2.35f;
+            }
+            watchUntil = clock + WatchTime; anim.KeyBeat();
         }
         bool watching = clock < watchUntil;
         Watching = watching;
@@ -108,24 +120,24 @@ sealed class Follower
         // Where to look and stand: paws just behind the pointer.
         P2 to = new P2(m.p.x - pos.x, m.p.y - pos.y); double dist = hypot(to.x, to.y);
         var tail = trail ?? m.p; double px = m.p.x - tail.x, py = m.p.y - tail.y, leash = hypot(px, py), reachLeash = 12 * k;
-        trail = tail;
-        if (watching && dist < 55 * k) wanted = watchHeading;
-        else if (resting && Math.Abs(dx) > 0.01 && dist < 12 * k) wanted = dx > 0 ? -0.35f : -2.8f;
-        else if (resting && dist < 12 * k) wanted = -2.35f;    // curl up facing into the screen
-        else if (leash > reachLeash)
-        {
-            trail = new P2(m.p.x - px / leash * reachLeash, m.p.y - py / leash * reachLeash);
-            wanted = (float)Math.Atan2(py / 0.62, px);
-        }
+        trail = leash > reachLeash
+            ? new P2(m.p.x - px / leash * reachLeash, m.p.y - py / leash * reachLeash) : tail;
+        // When chasing, the cat faces its own path, including the camera's foreshortening.
+        // Only let the pointer steer directly once it's within a paw's reach.
+        bool chasing = dist > (resting || watching ? 9 : 45) * k;
+        if (chasing) wanted = Rig.GroundHeading(to.x, to.y + (resting || watching ? 0 : 1));
+        else if (watching) wanted = watchHeading;
+        else if (resting) wanted = Math.Abs(dx) > 0.01 ? (dx > 0 ? -0.1f : -PI + 0.1f) : -2.35f;
+        else if (leash > reachLeash && moved > 0) wanted = Rig.GroundHeading(px, py);
         // Settle facing the viewer, so the body never hides what the pointer is on for long.
-        else if (idle > 0.35 && dist < 60 * k && !m.left && act != Act.fall && act != Act.purr) wanted = cos(wanted) <= 0 ? -2.35f : -0.8f;
+        else if (idle > 0.35 && !m.left && act != Act.fall && act != Act.purr) wanted = cos(wanted) <= 0 ? -2.35f : -0.8f;
         bool locked = !resting && !watching && (act == Act.fall || act == Act.purr) && !anim.finished;
         if (!locked)
         {
             float turn = wrapAngle(wanted - anim.heading);
             // Turn around through the front, so the face stays in view.
-            if (abs(turn) > 2.2f && sin(wanted) < 0.4f && sin(anim.heading + turn / 2) > 0.1f) turn -= turn > 0 ? 2 * PI : -2 * PI;
-            float maxTurn = (float)dt * 15, now = clamp(turn * (float)(1 - Math.Exp(-18 * dt)), -maxTurn, maxTurn);
+            if (!chasing && abs(turn) > 2.2f && sin(wanted) < 0.4f && sin(anim.heading + turn / 2) > 0.1f) turn -= turn > 0 ? 2 * PI : -2 * PI;
+            float maxTurn = (float)dt * 18, now = clamp(turn * (float)(1 - Math.Exp(-23 * dt)), -maxTurn, maxTurn);
             anim.heading = wrapAngle(anim.heading + now);
             anim.turnRate += (now / (float)dt - anim.turnRate) * (float)(1 - Math.Exp(-20 * dt));
         }
@@ -138,13 +150,21 @@ sealed class Follower
         // Accelerate into a run, cap long jumps, and brake before the paws reach the pointer.
         double remaining = err * pullIn, accel = m.left ? 15000 : 6200;
         double cruise = Math.Min(m.left ? 1900 : 1160, Math.Sqrt(2 * accel * remaining));
+        if (chasing && !locked && err > 0)
+        {
+            // Brake through a reversal. Full speed sideways looks like sliding.
+            double alignment = (ex * g.x + ey * g.y) / (err * hypot(g.x, g.y));
+            cruise *= 0.09 + 0.91 * smooth((float)(alignment / 0.85));
+        }
         speedLimit = Math.Min(cruise, speedLimit + accel * dt);
+        P2 before = pos;
         if (remaining > 0)
         {
             double distance = Math.Min(speedLimit * dt, remaining * (1 - Math.Exp(-(m.left ? 22 : 11) * dt)));
             pos.x += ex * distance / err; pos.y += ey * distance / err; speed = distance / dt;
         }
-        double unit = speed / k;        // rig units per second
+        double unit = speed / k;
+        double groundSpeed = Rig.GroundDistance(pos.x - before.x, pos.y - before.y) / (k * dt);
         double push = (unit - velocity) * (1 - Math.Exp(-9 * dt)); velocity += push;
         anim.push = clamp((float)(push / dt) / 2200, -1, 1);
 
@@ -154,14 +174,15 @@ sealed class Follower
         if (!m.left) { downAt = null; dragging = false; } else if (downAt is P2 d && hypot(m.p.x - d.x, m.p.y - d.y) > 6) dragging = true;
         if (m.scroll != 0) scrollAmount = m.scroll;
         scrollIdle = m.scroll != 0 ? 0 : scrollIdle + dt;
-        bool moving = unit > 26 || err > 9 * k;
+        bool moving = unit > (act == Act.walk || act == Act.run ? 9 : 17) || err > 9 * k;
+        Act stride = groundSpeed > (act == Act.run ? 135 : 175) ? Act.run : Act.walk;
         void Hit(Act a) { anim.play(a, true); cue = a; }
         if (resting)
         {
             anim.toys = toy;
-            anim.play(moving ? (unit > 190 ? Act.run : Act.walk) : cornerAct);
+            anim.play(moving ? stride : cornerAct);
         }
-        else if (watching) anim.play(err < 30 * k ? Act.typing : unit > 190 ? Act.run : Act.walk);
+        else if (watching) anim.play(moving ? stride : Act.typing);
         else if (shake is Act s)
         {
             if (s == Act.fall) { anim.heading = cos(anim.heading) <= 0 ? -2.75f : -0.4f; wanted = anim.heading; }
@@ -188,7 +209,7 @@ sealed class Follower
         else if (moving)
         {
             if (act == Act.sleep && anim.t > 3 && dist < 90 * k) anim.play(Act.wake);
-            else anim.play(unit > (act == Act.run ? 190 : 260) ? Act.run : Act.walk);
+            else anim.play(stride);
         }
         else if (m.busy) anim.play(Act.loading);
         else if (act == Act.sleep && idle < 0.1) anim.play(Act.wake);
@@ -201,7 +222,7 @@ sealed class Follower
         else if (idle > 6) { if (idle > nextStretch) { nextStretch = idle + random(14, 24); anim.play(Act.stretch, true); } else anim.play(Act.sit); }
         else anim.play(Act.idle);
 
-        anim.gait = anim.act == Act.run ? (float)Math.Min(3.4, Math.Max(2, unit / 120)) : (float)Math.Min(2.6, Math.Max(1.1, unit / 55));
+        anim.Travel((float)groundSpeed);
         anim.step((float)dt);
     }
     public void jump(P2 p) { pos = p; last = p; trail = null; speedLimit = 0; }

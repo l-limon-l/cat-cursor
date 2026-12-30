@@ -21,11 +21,16 @@ The app works offline. Quitting restores your normal pointer.
 
 Clicks, scrolling, purring and dizzy falls have soft sound effects, and each animal has its own voice. Turn them on or off in the app's icon menu, or set the volume in the **Cursor** tab.
 
-The cat speeds up as it runs after the mouse and slows down as it catches up. Scroll either way to see a complete somersault. A continuous scroll plays one soft swish. In **Cursor**, you can replace the arrow with a dot, ring, cross or paw.
+The cat turns toward its destination, speeds up and slows down as it catches up. Its steps follow the distance it travels. It stays inside the edges of the desktop and can cross between adjacent monitors. Scroll either way to see a complete somersault. A continuous scroll plays one soft swish. In **Cursor**, you can replace the arrow with a dot, ring, cross or paw.
 
-When a game hides the pointer, even in a window, the cat runs to the lower right corner of that display. It also goes there after two seconds without pointer activity in full screen. It naps, stretches, takes a short walk and plays with the selected toy, all silently. It comes back when the hidden pointer reappears or the visible pointer moves. You can turn naps off or select no toy.
+In **Cursor → Go to the corner**, choose when the cat moves to the lower right of the display.
 
-The cat stays visible while you type. It follows the insertion point when the editor makes its location available, glances at the line and taps its paws. Otherwise it watches near the mouse. The app uses input activity and caret coordinates without reading your text or keystrokes. Turn off **Watch while I type** to keep the cat by the mouse.
+- **When an app hides or locks the pointer** is on by default. It works in windowed games and in full screen. It ignores brief cursor changes.
+- **After 2 seconds idle in full screen** is off by default. Turn it on to let the cat leave a visible pointer in full-screen apps.
+
+Turn both off to keep the cat by the pointer. The Windows desktop and taskbar never trigger a trip to the corner. In the corner it naps, stretches, takes a short walk and plays with the selected toy, all silently. It comes back when the hidden pointer reappears or the visible pointer moves. You can turn naps off or select no toy.
+
+The cat taps its paws when Windows identifies a focused, editable text field. It follows the insertion point in short steps and stays seated during small edits. If a field exposes no caret position, it watches above the pointer. The app checks focus, editability and caret coordinates without reading text or key codes. Turn off **Watch while I type** to keep the cat by the mouse.
 
 It also has a ball of yarn you can throw around the screen (in the same menu).
 
@@ -69,7 +74,7 @@ The app stores settings, styles and custom languages under `%APPDATA%\Cat Cursor
 | File in `windows/` | Purpose |
 |---|---|
 | `Follower.cs` | Movement, typing and quiet time in the corner |
-| `Overlay.cs` | Input, caret location and the desktop overlay |
+| `Overlay.cs`, `TextFocus.cs`, `DisplayArea.cs` | Input, editable fields, screen edges and the desktop overlay |
 | `Native.cs` | Windows APIs and pointer shapes |
 | `Pose.cs`, `Rig.cs` | Animation and skeleton |
 | `Renderer.cs`, `cat.hlsl` | GPU rendering |

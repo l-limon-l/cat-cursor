@@ -53,7 +53,18 @@ jobs:
           $p = Start-Process 'out/Cat Cursor.exe' -ArgumentList '--background' -PassThru
           try {
             Start-Sleep -Seconds 5
-            [PointerCheck]::Run()
+            [PointerCheck]::Run($false)
+          } finally {
+            if (!$p.HasExited) { $p.Kill(); $p.WaitForExit() }
+          }
+          Start-Sleep -Seconds 2
+          $env:CATCURSOR_DIR = "$pwd\..\settings\idle"
+          New-Item $env:CATCURSOR_DIR -ItemType Directory -Force | Out-Null
+          '{"cornerIdle":true}' | Set-Content "$env:CATCURSOR_DIR\settings.json" -Encoding Ascii
+          $p = Start-Process 'out/Cat Cursor.exe' -ArgumentList '--background' -PassThru
+          try {
+            Start-Sleep -Seconds 4
+            [PointerCheck]::Run($true)
           } finally {
             if (!$p.HasExited) { $p.Kill() }
           }
@@ -65,3 +76,4 @@ jobs:
             windows/out/Cat Cursor.exe
             windows/out/Cat Cursor.exe.config
             shots
+            !shots/again*/**/*.png
