@@ -1,0 +1,52 @@
+name: Upload Cat Cursor 1.6 for Windows
+on:
+  push:
+    branches: [release-assets]
+    paths: ['v1.6/**', 'checks/CaretCheck.cs', '.github/workflows/package-v1.6.yml']
+permissions:
+  contents: read
+jobs:
+  caret:
+    if: github.repository == 'l-limon-l/cat-cursor'
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test the packaged app with a standard text field
+        shell: powershell
+        run: |
+          $zip = 'v1.6/Cat-Cursor-Windows.zip'
+          if ((Get-FileHash $zip).Hash -ne (Get-Content v1.6/SHA256SUMS | Select-String 'Windows.zip').Line.Split(' ')[0]) { throw 'Archive mismatch' }
+          Expand-Archive $zip -DestinationPath app
+          Add-Type -Path checks/CaretCheck.cs -ReferencedAssemblies System.Windows.Forms,System.Drawing
+          $env:CATCURSOR_DIR = "$pwd\settings\typing"
+          $p = Start-Process 'app/Cat Cursor.exe' -ArgumentList '--background' -PassThru
+          try {
+            Start-Sleep -Seconds 5
+            [CaretCheck]::Run()
+          } finally {
+            if (!$p.HasExited) { $p.Kill() }
+          }
+  upload:
+    needs: caret
+    if: github.repository == 'l-limon-l/cat-cursor'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          sha256sum --check SHA256SUMS
+          unzip -t Cat-Cursor-Windows.zip
+          unzip -t Cat-Cursor-Sounds.zip
+        working-directory: v1.6
+      - run: |
+          test "$(gh release view v1.6 --json isDraft -q .isDraft)" = true
+          gh release upload v1.6 v1.6/Cat-Cursor-*
+        env:
+          GH_TOKEN: ${{ github.token }}
