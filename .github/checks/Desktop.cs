@@ -243,6 +243,9 @@ static class DesktopCheck
                 }
                 Pump(600); OverlayLog.Flush();
                 string log = File.ReadAllText(OverlayLog.FileName);
+                Require(log.Split(new[] { "black-frame-rejected" }, StringSplitOptions.None).Length == 2 &&
+                        log.Split(new[] { "layer-submit-failed" }, StringSplitOptions.None).Length == 2,
+                        "subsequent faults and manual reports do not duplicate incidents");
                 Require(log.Contains("user-black-background") && log.Contains("transparent=") && log.Contains("backend=") &&
                         log.Contains("region=") && !log.Contains(model.set.obsKey) && Cursor.Position == pointer && model.set.enabled,
                         "hotkey saves rendering history without moving the mouse, disabling the cat or exposing OBS credentials");
@@ -323,29 +326,37 @@ static class DesktopCheck
             var hit = new ManualResetEventSlim();
             var paused = new ManualResetEventSlim();
             var resume = new ManualResetEventSlim();
-            int cues = 0, ink = 0;
+            int cues = 0, ink = 0, changedPixels = 0;
             double error = double.PositiveInfinity;
             overlay.watch = (t, bitmap, cat) =>
             {
                 if (betweenFrames && !paused.IsSet) { paused.Set(); resume.Wait(1500); }
                 if (cat.cue == expected) Interlocked.Increment(ref cues);
                 if (cat.anim.act != expected || !cat.Contact.HasValue || hit.IsSet) return;
-                area.Place(cat, model.Current, scale, out var frame);
+                var feet = area.Place(cat, model.Current, scale, out var frame);
                 var paw = frame.paw;
                 if (!GetWindowRect(overlay.LayerHandle, out var layer)) return;
                 double z = cat.size * cat.shrink * scale;
                 bool top = edge == "top" || edge == "held-top";
-                var target = top ? frame.impact.Value : paw;
-                error = M.hypot(layer.l + target.x*z - goal.X, layer.b - target.y*z - goal.Y);
-                // A high click gets the usual side tap below it. Check actual
-                // paw pixels independently of the flash at the press location.
                 Point pad = goal;
                 if (top)
                 {
-                    var normal = Still.Frame(cat.anim, model.Current).paw;
-                    pad = new Point((int)Math.Round(layer.l + normal.x*z), (int)Math.Round(layer.b - normal.y*z));
-                    if (!normal.Equals(paw) || pad.Y < goal.Y + 40*z) error = double.PositiveInfinity;
+                    // The entire bitmap, including the strokes around the paw,
+                    // must match the ordinary tap with no top-edge effects.
+                    double x0 = feet.x - Rig.OriginX * z, y0 = feet.y + Rig.OriginY * z;
+                    var normal = Still.Frame(cat.anim, model.Current);
+                    pad = new Point((int)Math.Round(layer.l + normal.paw.x*z), (int)Math.Round(layer.b - normal.paw.y*z));
+                    using (var reference = new Surface(bitmap.w, bitmap.h))
+                    {
+                        Still.Live(reference, cat.anim, model.Current, (float)z, (float)((Math.Floor(x0) - x0) / z),
+                            (float)((y0 - Math.Ceiling(y0)) / z), frame: normal);
+                        for (int y = 0; y < bitmap.h; y++)
+                        for (int x = 0; x < bitmap.w; x++)
+                            if (bitmap.bmp.GetPixel(x, y) != reference.bmp.GetPixel(x, y)) changedPixels++;
+                    }
+                    if (pad.Y < goal.Y + 40*z) changedPixels++;
                 }
+                error = M.hypot(layer.l + paw.x*z - pad.X, layer.b - paw.y*z - pad.Y);
                 for (int y = pad.Y - layer.t - 2; y <= pad.Y - layer.t + 2; y++)
                 for (int x = pad.X - layer.l - 2; x <= pad.X - layer.l + 2; x++)
                     if (x >= 0 && x < bitmap.w && y >= 0 && y < bitmap.h && bitmap.bmp.GetPixel(x, y).A > 180) ink++;
@@ -383,8 +394,8 @@ static class DesktopCheck
                 if (edge == null)
                     Shot(new Rectangle(goal.X-150, goal.Y-125, 300, 200), relock ? "menu-relock" : (betweenFrames ? "short-" : "menu-") + expected).Dispose();
                 Pump(450);
-                Require(hit.IsSet && error < 1.5 && ink > 0 && Volatile.Read(ref cues) == 1,
-                    $"menu {expected} at the original button, relock {relock}, between frames {betweenFrames}, error {error:0.00}px, cues {cues}, pixels {ink} {edge}");
+                Require(hit.IsSet && error < 1.5 && ink > 0 && changedPixels == 0 && Volatile.Read(ref cues) == 1,
+                    $"menu {expected}, relock {relock}, between frames {betweenFrames}, error {error:0.00}px, cues {cues}, pixels {ink} {edge}, changed pixels {changedPixels}");
             }
             finally
             {

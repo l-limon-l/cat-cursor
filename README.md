@@ -29,7 +29,7 @@ The app checks the latest stable [GitHub release](https://github.com/l-limon-l/c
 
 Clicks, scrolling, purring and dizzy falls have soft sound effects, and each animal has its own voice. Turn them on or off in the app's icon menu, or set the volume in the **Cursor** tab.
 
-The cat leaves room around the pointer. It reaches for the spot where you pressed the left, right or middle button, even if you move the mouse while it catches up. At the top edge it taps to the side, with the click marks at the pointer. It keeps following if you hold a button and move away. Its steps follow the distance it travels. It stays inside the edges of the desktop and can cross between adjacent monitors. Scroll either way to see a complete somersault. A continuous scroll plays one soft swish.
+The cat leaves room around the pointer. It reaches for the spot where you pressed the left, right or middle button, even if you move the mouse while it catches up. At the top edge it keeps the same sideways tap, with the click marks by its paw. It keeps following if you hold a button and move away. Its steps follow the distance it travels. It stays inside the edges of the desktop and can cross between adjacent monitors. Scroll either way to see a complete somersault. A continuous scroll plays one soft swish.
 
 In **Cursor**, choose a dot, ring, cross or paw. The marker replaces the normal arrow and the arrow with a spinner. **Dot** stays a simple dot. Windows keeps its own cursors for text, links, resizing and other actions. Apps that provide their own cursors can still show them.
 

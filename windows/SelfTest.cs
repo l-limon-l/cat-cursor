@@ -407,7 +407,6 @@ static class SelfTest
                     var feet = screen.Place(f, style, dpi, out var tap);
                     double z = dpi * f.size * f.shrink;
                     double Dist(V2 v) => M.hypot(feet.x + z * (v.x - Rig.OriginX) - point.X, feet.y - z * (v.y - Rig.OriginY) - point.Y);
-                    worst = Math.Max(worst, Dist(tap.impact.Value));
                     if (feet.y > -f.pos.y * dpi)
                     {
                         high++;
@@ -421,7 +420,7 @@ static class SelfTest
                 if (landed) hits++;
             }
             Check($"{button} stays sideways when constrained by the top edge", high > 0 && sideways);
-            Check($"rendered {button} reaches side and bottom targets and marks every press", hits == 108 && worst < 0.05 && nearest < 10,
+            Check($"rendered {button} reaches side and bottom targets", hits == 108 && worst < 0.05 && nearest < 10,
                   $"{hits} hits, worst error {worst:0.000}px, toe {nearest:0.00}");
         }
         // The pointer already moved to the other screen before a short
@@ -440,7 +439,7 @@ static class SelfTest
             var feet = screens.Place(cross, style, dpi, out var hit);
             double z = dpi * cross.size;
             landedAcross = M.hypot(feet.x + z * (hit.paw.x - Rig.OriginX) + 1, feet.y - z * (hit.paw.y - Rig.OriginY) + 35) < 0.05 &&
-                           feet.x < 0 && hit.impact.HasValue &&
+                           feet.x < 0 &&
                            M.hypot(feet.x + z * (hit.bones[0][3].x - Rig.OriginX) + 1, feet.y - z * (hit.bones[0][3].y - Rig.OriginY) + 35) < 5;
             break;
         }
@@ -448,7 +447,6 @@ static class SelfTest
         foreach (int fps in new[] { 30, 60, 144 })
         {
             bool released = true, sideways = true;
-            double miss = 0;
             int impacts = 0;
             foreach (int x in new[] { -1919, -960, -1 })
             {
@@ -467,17 +465,16 @@ static class SelfTest
                     if (f.Contact.HasValue)
                     {
                         if (!previous) impacts++;
-                        var mark = swat.impact.Value;
-                        miss = Math.Max(miss, M.hypot(feet.x + (mark.x - Rig.OriginX) * f.size - x,
-                                                     feet.y - (mark.y - Rig.OriginY) * f.size + 199));
+                        double padY = feet.y - (swat.paw.y - Rig.OriginY) * f.size;
+                        sideways &= padY > -199 + 40 * f.size;
                     }
                     previous = f.Contact.HasValue;
                     if (i >= fps) released &= !f.anim.act.IsTap() && !previous && f.anim.act != Act.drag;
                 }
             }
             Check($"holding left at the top taps sideways only once at {fps} fps",
-                released && sideways && impacts == 3 && miss < 0.05,
-                $"{impacts} hits, mark {miss:0.00}px, normal pose {sideways}");
+                released && sideways && impacts == 3,
+                $"{impacts} hits, normal pose {sideways}");
         }
     }
 

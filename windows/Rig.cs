@@ -26,7 +26,6 @@ sealed class RigFrame
     public List<Prim> prims = new List<Prim>(80);
     public Uniforms u;
     public V2 head, earTop, paw;
-    public V2? impact;
     public List<V2[]> bones = new List<V2[]>();
 }
 

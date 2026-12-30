@@ -58,7 +58,6 @@ sealed class DisplayArea
             frame = Rig.Build(pose, style, a.heading, a.eyes, -1, a.time, wind: a.wind);
             if (cat.Contact.HasValue) frame.paw = mark;
         }
-        frame.impact = mark;
         return feet;
     }
 

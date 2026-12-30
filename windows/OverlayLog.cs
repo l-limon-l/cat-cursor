@@ -15,6 +15,7 @@ static class OverlayLog
     static readonly Queue<(long time, string line)> recent = new Queue<(long, string)>();
     static readonly Dictionary<string, long> last = new Dictionary<string, long>();
     static Task<bool> pending = Task.FromResult(true);
+    static long lastWrite = -1;
 
     static string Stamp() => DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm:ss.fff zzz", System.Globalization.CultureInfo.InvariantCulture);
     static string Header(string kind) => $"{Stamp()} {kind} version={ReleaseFeed.Current.ToString(3)} windows={Environment.OSVersion.Version}";
@@ -66,11 +67,13 @@ static class OverlayLog
             if (last.TryGetValue(kind, out var at) && now - at < 15000) return;
             last[kind] = now;
             Trim(now);
-            string entry = Header(kind) + " " + detail;
             var lines = new System.Text.StringBuilder();
-            foreach (var row in recent) if (now - row.time <= 1500) lines.AppendLine(row.line);
-            recent.Enqueue((now, entry));
-            Write(lines.Append(entry).ToString());
+            // Keep only frame samples in the history. A second failure or
+            // a manual report must not count the same incident again.
+            foreach (var row in recent)
+                if (row.time > lastWrite && now - row.time <= 1500) lines.AppendLine(row.line);
+            lastWrite = now;
+            Write(lines.Append(Header(kind)).Append(' ').Append(detail).ToString());
         }
     }
 
@@ -89,8 +92,10 @@ static class OverlayLog
         string marker = Header("user-black-background") + " " + Window(handle);
         lock (gate)
         {
-            Trim(clock.ElapsedMilliseconds);
+            lastWrite = clock.ElapsedMilliseconds;
+            Trim(lastWrite);
             var lines = new System.Text.StringBuilder();
+            lines.AppendLine($"--- rendering history ({recent.Count} samples) ---");
             foreach (var row in recent) lines.AppendLine(row.line);
             return Write(lines.Append(marker).ToString());
         }

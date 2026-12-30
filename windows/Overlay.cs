@@ -84,9 +84,12 @@ sealed class TrailLayer : Layer
         effects.Clear();
         if (showing) { Show(false); showing = false; }
     }
-    public void Step(double dt, Style style, Follower cat, Layer front, P2 feet, double z, double dpi, double alpha)
+    public void Step(double dt, Style style, Follower cat, Layer front, P2 feet, double z, V2 paw, double alpha)
     {
-        P2? hit = cat.Contact is P2 at ? new P2(at.x * dpi, -at.y * dpi) : (P2?)null;
+        // The optional burst follows the same paw as the five tap strokes.
+        P2? hit = cat.Contact.HasValue
+            ? new P2(feet.x + (paw.x - Rig.OriginX) * z, feet.y - (paw.y - Rig.OriginY) * z)
+            : (P2?)null;
         effects.Step(dt, style, cat.anim.act, feet, z, hit);
         if (effects.Count == 0)
         {
@@ -555,7 +558,7 @@ sealed class Overlay
                 var style = model.Current;
                 var feet = area.Place(follower, style, S, out var frame);
                 if (away || rest || style.hero == Power.none) trail.Clear();
-                else trail.Step(dt, style, follower, win, feet, z, S, fade * model.set.opacity);
+                else trail.Step(dt, style, follower, win, feet, z, frame.paw, fade * model.set.opacity);
                 double x0 = feet.x - Rig.OriginX * z, y0 = feet.y + Rig.OriginY * z;
                 int left = (int)Math.Floor(x0), bottom = (int)Math.Ceiling(y0), w = (int)Math.Ceiling(Rig.CanvasW * z) + 1, h = (int)Math.Ceiling(Rig.CanvasH * z) + 1;
                 bool quiet = follower.idle > 1.5 && M.hypot(follower.pos.x - was.x, follower.pos.y - was.y) < 0.05 &&
