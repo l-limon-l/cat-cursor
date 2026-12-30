@@ -1,0 +1,37 @@
+name: Verify Cat Cursor 1.5 on Windows
+on:
+  push:
+    branches: [release-assets]
+    paths: ['.github/workflows/check-windows-v1.5.yml']
+permissions:
+  contents: read
+jobs:
+  test:
+    if: github.repository == 'l-limon-l/cat-cursor'
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 6433c61f85d150194966a65a9dc798c09314b939
+          persist-credentials: false
+      - name: Check the packaged executable
+        shell: pwsh
+        run: |
+          $zip = 'v1.5/Cat-Cursor-Windows.zip'
+          if ((Get-FileHash $zip).Hash -ne '3a5c4bf1564c2b7dae138920e578af338f7a447e39e0dc9ce3b86014afb3333d') { throw 'Archive mismatch' }
+          Expand-Archive $zip -DestinationPath app
+          $exe = Resolve-Path 'app/Cat Cursor.exe'
+          (Get-Item $exe).VersionInfo | Format-List ProductVersion,FileVersion
+          foreach ($mode in 'logic', 'screen') {
+            $env:CATCURSOR_DIR = "$pwd\settings\$mode"
+            $out = New-Item -ItemType Directory -Path "$pwd\$mode"
+            $log = "$out\$mode.txt"
+            $target = if ($mode -eq 'logic') { $log } else { $out.FullName }
+            $p = Start-Process $exe -ArgumentList "--${mode}test", $target -Wait -PassThru
+            if (Test-Path $log) { Get-Content $log }
+            if ($p.ExitCode -ne 0) {
+              if (Test-Path "$env:TEMP\catcursor-error.txt") { Get-Content "$env:TEMP\catcursor-error.txt" }
+              throw "$mode test failed: $($p.ExitCode)"
+            }
+          }
