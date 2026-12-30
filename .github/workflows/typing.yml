@@ -23,6 +23,13 @@ jobs:
           public class DesktopProbe {
               [StructLayout(LayoutKind.Sequential)] public struct Rect { public int left, top, right, bottom; }
               [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string name);
+              [StructLayout(LayoutKind.Sequential)] public struct CursorInfo { public int size, flags; public IntPtr cursor; public int x, y; }
+              [DllImport("user32.dll")] static extern bool GetCursorInfo(ref CursorInfo info);
+              [DllImport("user32.dll")] public static extern void mouse_event(uint flags, int dx, int dy, uint data, UIntPtr extra);
+              public static bool Visible() {
+                  var ci = new CursorInfo { size = Marshal.SizeOf(typeof(CursorInfo)) };
+                  return GetCursorInfo(ref ci) && (ci.flags & 3) == 1 && ci.cursor != IntPtr.Zero;
+              }
               public static IntPtr Layer() { return FindWindow(null, "Cat Cursor layer"); }
               [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
               [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out Rect r);
@@ -58,8 +65,12 @@ jobs:
             Start-Sleep -Seconds 8
             $window = Get-Process chrome | Where-Object MainWindowTitle -like 'Cat test*' | Select-Object -First 1
             if (!$window -or $window.MainWindowHandle -ne [DesktopProbe]::GetForegroundWindow()) { throw 'Browser fixture did not receive focus' }
+            # Headless Windows can keep the pointer hidden until a mouse event arrives.
+            [DesktopProbe]::mouse_event(1, 2, 1, 0, [UIntPtr]::Zero)
+            Start-Sleep -Milliseconds 150
             [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point(700, 520)
             Start-Sleep -Seconds 2
+            if (![DesktopProbe]::Visible()) { throw 'VM pointer is hidden before input' }
             $errors = 0
             foreach ($name in 'button','input','readonly','chat') {
               if ($name -ne 'button') { [System.Windows.Forms.SendKeys]::SendWait('{TAB}'); Start-Sleep -Milliseconds 350 }
@@ -77,7 +88,7 @@ jobs:
               $y = $r.bottom-($r.bottom-$r.top)*58/220
               $mouse = [System.Windows.Forms.Cursor]::Position
               $watching = [Math]::Abs($x-$mouse.X) -gt 32 -or [Math]::Abs($y-$mouse.Y) -gt 27
-              "Field $name, cat ($x,$y), pointer $mouse, watching $watching"
+              "Field $name, cat ($x,$y), pointer $mouse visible $([DesktopProbe]::Visible()), watching $watching"
               if ($watching -ne ($name -in 'input','chat')) { $errors++ }
               Start-Sleep -Seconds 2
             }
