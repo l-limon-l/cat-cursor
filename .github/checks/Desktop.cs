@@ -12,6 +12,7 @@ static class DesktopCheck
 {
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
     [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr window, out Native.RECT rect);
+    [DllImport("user32.dll")] static extern bool SetLayeredWindowAttributes(IntPtr window, uint key, byte alpha, uint flags);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr FindWindow(string cls, string caption);
     static void Require(bool ok, string label)
     {
@@ -30,6 +31,55 @@ static class DesktopCheck
         b.Save(file + ".png", System.Drawing.Imaging.ImageFormat.Png);
         return b;
     }
+    // Deliberately ignore the alpha channel on a real layered window. The
+    // background must stay visible around the cat even in this mode.
+    static void Transparency(Point center, Color background)
+    {
+        using (var layer = new Layer(false, "Cat Cursor alpha test"))
+        {
+            var a = new Animator { heading = -0.55f };
+            var style = Style.Builtins.First(s => s.id == "siamese").Copy();
+            style.accessory = Accessory.santa; style.outlineWidth = 0;
+            a.play(Act.walk);
+            for (int i = 0; i < 4; i++)
+            {
+                float k = i < 2 ? 0.85f : 1.25f;
+                int w = (int)Math.Ceiling(k * Rig.CanvasW) + 1, h = (int)Math.Ceiling(k * Rig.CanvasH) + 1;
+                var dest = new Rectangle(center.X - w / 2 + i * 8, center.Y - h / 2, w, h);
+                var s = layer.Canvas(w, h);
+                a.heading -= 0.47f; a.step(0.04f);
+                Still.Live(s, a, style, k);
+                if (i == 3) Require(SetLayeredWindowAttributes(layer.Handle, 0, 255, 2), "simulate changed layer attributes");
+                layer.Present(dest.X, dest.Y, 1);
+                if (i == 0) layer.Show(true);
+                Require(layer.Visible && layer.Bounds == dest, "successful frame after resize or layer reset " + i);
+                if (i < 3)
+                {
+                    var at = new Native.POINT { x = dest.X, y = dest.Y }; var from = new Native.POINT();
+                    var size = new Native.SIZE { w = w, h = h };
+                    var blend = new Native.BLEND { alpha = 255, format = 0 };
+                    Require(Native.UpdateLayeredWindow(layer.Handle, IntPtr.Zero, ref at, ref size, s.dc, ref from, 0, ref blend, 2),
+                            "simulate lost compositor alpha " + i);
+                }
+                Pump(160);
+                using (var shot = Shot(dest, "alpha-" + i))
+                {
+                    int clear = 0, dark = 0, pet = 0;
+                    for (int y = 0; y < h; y += 3) for (int x = 0; x < w; x += 3)
+                    {
+                        var expected = s.bmp.GetPixel(x,y); var actual = shot.GetPixel(x,y);
+                        if (expected.A == 0)
+                        {
+                            clear++;
+                            if (actual.R + actual.G + actual.B < 15) dark++;
+                        }
+                        else if (expected.A == 255 && actual.R > background.R + 60) pet++;
+                    }
+                    Require(clear > 1000 && dark == 0 && pet > 40, $"desktop shows through {clear} clear samples, {dark} black, {pet} fur");
+                }
+            }
+        }
+    }
     static void TestDesktop()
     {
         Application.EnableVisualStyles();
@@ -47,6 +97,7 @@ static class DesktopCheck
             form.Show(); form.Activate();
             Native.SendInput(1, new[] { new Native.MOUSEINPUT { dx = 2, dy = 1, flags = 1 } }, Marshal.SizeOf(typeof(Native.MOUSEINPUT)));
             Pump(250);
+            Transparency(center, form.BackColor);
             Cursor.Position = center;
             long arrow = SystemPointer.Fingerprint();
             overlay.Start();

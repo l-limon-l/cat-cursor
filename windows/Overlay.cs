@@ -9,7 +9,8 @@ using System.Windows.Forms;
 class Layer : NativeWindow, IDisposable
 {
     Surface s;
-    bool excluded;
+    readonly LayerShape shape = new LayerShape();
+    bool excluded, wanted, failed;
     public bool Visible { get; private set; }
     public Rectangle Bounds { get; private set; }
     public byte Alpha { get; private set; }
@@ -25,10 +26,30 @@ class Layer : NativeWindow, IDisposable
     {
         var at = new Native.POINT { x = x, y = y }; var zero = new Native.POINT(); var size = new Native.SIZE { w = s.w, h = s.h };
         var b = new Native.BLEND { alpha = (byte)Math.Round(255 * Math.Max(0, Math.Min(1, alpha))), format = 1 };
+        bool Submit() => Native.UpdateLayeredWindow(Handle, IntPtr.Zero, ref at, ref size, s.dc, ref zero, 0, ref b, 2);
+        if (!Submit())
+        {
+            // An external change to layered-window attributes can disable
+            // UpdateLayeredWindow until WS_EX_LAYERED is cleared and set again.
+            if (Visible) Native.ShowWindow(Handle, 0);
+            Visible = false; failed = true; Alpha = 0;
+            const int style = -20, layered = 0x80000;
+            int flags = Native.GetWindowLong(Handle, style);
+            Native.SetWindowLong(Handle, style, flags & ~layered);
+            Native.SetWindowLong(Handle, style, flags | layered);
+            if (excluded) Native.SetWindowDisplayAffinity(Handle, 0x11u);
+            if (!Submit()) return;
+        }
+        if (b.alpha != 0) shape.Apply(Handle, s);
         Bounds = new Rectangle(x, y, s.w, s.h); Alpha = b.alpha;
-        Native.UpdateLayeredWindow(Handle, IntPtr.Zero, ref at, ref size, s.dc, ref zero, 0, ref b, 2);
+        if (failed) { failed = false; Show(wanted); }
     }
-    public void Show(bool on) { Native.ShowWindow(Handle, on ? 8 : 0); Visible = on; }
+    public void Show(bool on) { wanted = on; Visible = on && !failed; Native.ShowWindow(Handle, Visible ? 8 : 0); }
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == 0x14) { m.Result = (IntPtr)1; return; } // WM_ERASEBKGND: only present complete frames
+        base.WndProc(ref m);
+    }
     public void Raise() => Native.SetWindowPos(Handle, (IntPtr)(-1), 0, 0, 0, 0, 0x413);        // other always-on-top windows may have covered us
     public void Dispose() { DestroyHandle(); s?.Dispose(); s = null; }
 }
