@@ -1,0 +1,54 @@
+name: Upload Cat Cursor 1.6.10 for Windows
+on:
+  push:
+    branches: [release-assets]
+    paths: ['v1.6.10/**', '.github/workflows/package-v1.6.10.yml']
+permissions:
+  contents: read
+jobs:
+  check:
+    if: github.repository == 'l-limon-l/cat-cursor'
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify the portable build and run its packaged tests
+        shell: pwsh
+        run: |
+          $zip = 'v1.6.10/Cat-Cursor-Windows.zip'
+          if ((Get-FileHash $zip).Hash -ne '88acf572b8396746aee2f977f73276a1e7b75b394e71c8bba37f26430b829632') { throw 'Archive mismatch' }
+          Expand-Archive $zip -DestinationPath app
+          $exe = (Resolve-Path 'app/Cat Cursor.exe').Path
+          $identity = [Reflection.AssemblyName]::GetAssemblyName($exe)
+          if ($identity.Name -ne 'Cat Cursor' -or $identity.Version -ne [version]'1.6.10.0') { throw 'Wrong update identity' }
+          $env:CATCURSOR_DIR = "$pwd\settings"
+          $log = "$pwd\logic.txt"
+          $p = Start-Process $exe -ArgumentList '--logictest', "`"$log`"" -PassThru -Wait
+          if (Test-Path $log) { Get-Content $log }
+          if (Test-Path "$env:TEMP/catcursor-error.txt") { Get-Content "$env:TEMP/catcursor-error.txt" }
+          if ($p.ExitCode -ne 0 -or (Select-String -Path $log -Pattern '^PASS ').Count -lt 351) { throw 'Packaged tests failed' }
+  upload:
+    needs: check
+    if: github.repository == 'l-limon-l/cat-cursor'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify the release files
+        working-directory: v1.6.10
+        run: |
+          sha256sum --check SHA256SUMS
+          unzip -t Cat-Cursor-Windows.zip
+          unzip -t Cat-Cursor-Sounds.zip
+      - name: Attach the verified files to the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(gh release view v1.6.10 --json isDraft,targetCommitish -q '.isDraft and (.targetCommitish == "964b5e30454a8e6eb69081c1921bba50f288961a")')" = true
+          gh release upload v1.6.10 v1.6.10/Cat-Cursor-Windows.zip v1.6.10/Cat-Cursor-Preview.mp3 v1.6.10/Cat-Cursor-Sounds.zip
