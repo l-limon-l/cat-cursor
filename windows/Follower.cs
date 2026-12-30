@@ -357,6 +357,13 @@ sealed class Follower
                               : groundSpeed > (act == Act.run ? 135 : 175);
         Act stride = running ? Act.run : Act.walk;
         void Hit(Act a) { anim.play(a, true); cue = a; }
+        void Roll()
+        {
+            if (act != Act.roll) cue = Act.roll;
+            anim.rollDirection = scrollAmount > 0 ? -1 : 1;
+            anim.rollDuration = clamp(0.61f - 0.012f * (float)Math.Abs(scrollAmount), 0.44f, 0.6f);
+            anim.play(Act.roll, true);
+        }
         if (resting)
         {
             anim.toys = toy;
@@ -372,7 +379,11 @@ sealed class Follower
             if (err > reachTap || tapFacing != 0 && cos(anim.heading) * tapFacing < 0.35f) anim.play(stride);
             else { anim.play(tap, true); pendingTap = null; }
         }
-        else if (strike || tapping && onPress && !dragging && !anim.finished) { }   // Finish the return stroke while still.
+        else if (strike) { }   // The paw must land before the next reaction.
+        // The wheel may arrive a frame before lift-off. Keep it for the same
+        // short interval used to join wheel events during an ongoing roll.
+        else if (tapping && !dragging && scrollIdle < 0.14) Roll();
+        else if (tapping && onPress && !dragging && !anim.finished) { }
         else if (shake is Act s)
         {
             if (s == Act.fall) { anim.heading = cos(anim.heading) <= 0 ? -2.75f : -0.4f; wanted = anim.heading; }
@@ -387,13 +398,7 @@ sealed class Follower
         else if (act.IsTrick() && !anim.finished && calm > 0 && !moving && !m.small) { }
         else if (!act.IsTrick() && act.Duration() != null && !anim.finished && !(moving && (tapping || (act == Act.stretch || act == Act.wake) && dist > 70 * k))) { }
         else if (act == Act.roll && anim.t < anim.rollDuration) { }    // finish on the paws
-        else if (m.scroll != 0 || act == Act.roll && scrollIdle < 0.14)
-        {
-            if (act != Act.roll) cue = Act.roll;
-            anim.rollDirection = scrollAmount > 0 ? -1 : 1;
-            anim.rollDuration = clamp(0.61f - 0.012f * (float)Math.Abs(scrollAmount), 0.44f, 0.6f);
-            anim.play(Act.roll, true);
-        }
+        else if (m.scroll != 0 || act == Act.roll && scrollIdle < 0.14) Roll();
         else if (moving)
         {
             if (act == Act.sleep && anim.t > 3 && dist < 90 * k) anim.play(Act.wake);

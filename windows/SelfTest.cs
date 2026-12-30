@@ -534,6 +534,40 @@ static class SelfTest
 
     static void PointerTest()
     {
+        // The desktop loop caps animation steps at 50 ms. On a busy
+        // machine a burst of wheel events can fit inside the return stroke.
+        foreach (int fps in new[] { 7, 8, 10, 30, 60, 144 })
+        {
+            int passed = 0;
+            foreach (int button in new[] { 1, 2, 3 })
+            foreach (int direction in new[] { -1, 1 })
+            {
+                var cat = Fresh();
+                int wheels = 0, sounds = 0;
+                bool landed = false, rolled = false;
+                for (int i = 0; i < 2 * fps; i++)
+                {
+                    var m = At(500, 500);
+                    if (i == 0)
+                    {
+                        if (button == 1) m.leftClicks++;
+                        if (button == 2) m.rightClicks++;
+                        if (button == 3) m.otherClicks++;
+                    }
+                    while (wheels < 6 && i >= (0.6 + wheels * 0.06) * fps)
+                    {
+                        m.scroll += direction * 6;
+                        wheels++;
+                    }
+                    cat.step(Math.Min(0.05, 1.0 / fps), m);
+                    landed |= cat.Contact.HasValue;
+                    rolled |= landed && cat.anim.act == Act.roll && cat.anim.rollDirection == -direction;
+                    if (cat.cue == Act.roll) sounds++;
+                }
+                if (rolled && sounds == 1) passed++;
+            }
+            Check($"wheel after each tap lands and rolls once at {fps} fps", passed == 6, passed);
+        }
         foreach (int fps in new[] { 30, 60, 144 })
         {
             // A menu can recenter the cursor before it lets go of the button.
