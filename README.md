@@ -33,6 +33,8 @@ The app asks for no permissions and never goes online. On a Mac, to turn the cat
 
 Clicks, scrolling, purring and dizzy falls have soft sound effects, and each animal has its own voice. Turn them on or off in the app's icon menu, or set the volume in the **Cursor** tab.
 
+When a full-screen app hides the pointer, the cat runs to the lower right corner of that display and goes to sleep. It also does this after two seconds without pointer activity in full screen. Gameplay stays quiet while the cat sleeps. It comes back when the pointer reappears, you use the visible pointer, or you leave full screen.
+
 It also has a ball of yarn you can throw around the screen (in the same menu).
 
 ## Toys
@@ -87,6 +89,6 @@ The settings come in two designs, red yarn and golden cat parts. Switch between 
 
 The Windows version is in `windows/` (C#, no extra packages). `dotnet build windows` makes it on a Windows PC, and GitHub builds and tests every change.
 
-On a Mac, your own styles are saved in `~/Library/Application Support/Cat Cursor/styles.json`. `CATCURSOR_DIR=$(mktemp -d) "build/Cat Cursor.app/Contents/MacOS/CatCursor" --logictest` runs the checks without moving your pointer. `promo/` draws the video and pictures, and `promo/sound.py` makes every sound and the music.
+On a Mac, your own styles are saved in `~/Library/Application Support/Cat Cursor/styles.json`. `CATCURSOR_DIR=$(mktemp -d) "build/Cat Cursor.app/Contents/MacOS/CatCursor" --logictest` runs the checks without moving your pointer. Both apps use the mono 48 kHz, 16-bit WAV files in `Sounds/`. `promo/` draws the video and pictures, and `promo/sound.py` makes the promotional soundtrack.
 
 Inspired by the "Cat cursor" concept by [bitan paul (@bitan_builds)](https://x.com/bitan_builds/status/2136065279038029899). All code and drawings here were made from scratch.

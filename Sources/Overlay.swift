@@ -49,6 +49,37 @@ func overlayWindow(_ size: CGSize, level: Int) -> NSWindow {
     return w
 }
 
+struct FullScreen {
+    private var last: CGPoint?
+    private var lastActive = 0.0
+
+    // Quartz measures down from the top of the primary screen. AppKit measures up from the bottom.
+    static func quartzBounds(_ frame: CGRect, primaryTop: CGFloat, inset: CGFloat) -> CGRect {
+        CGRect(x: frame.minX, y: primaryTop - frame.maxY + inset, width: frame.width, height: frame.height - inset)
+    }
+
+    static func screen(in windows: [[String: Any]], at pointer: CGPoint) -> CGRect? {
+        let screens = NSScreen.screens
+        guard let primary = screens.first, let screen = screens.first(where: { $0.frame.contains(pointer) }),
+              let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier else { return nil }
+        let bounds = quartzBounds(screen.frame, primaryTop: primary.frame.maxY, inset: screen.safeAreaInsets.top)
+        for w in windows where w[kCGWindowOwnerPID as String] as? pid_t == pid {
+            guard (w[kCGWindowAlpha as String] as? Double ?? 1) > 0,
+                  let data = w[kCGWindowBounds as String] as? [String: Any],
+                  let rect = CGRect(dictionaryRepresentation: data as CFDictionary) else { continue }
+            if rect.contains(bounds) { return screen.frame }
+        }
+        return nil
+    }
+
+    mutating func shouldRest(fullScreen: Bool, hidden: Bool, mouse m: MouseSample, now: Double) -> Bool {
+        guard fullScreen, !hidden else { last = nil; return fullScreen }
+        if last != m.p || m.leftClicks + m.rightClicks + m.otherClicks > 0 || m.scroll != 0 { lastActive = now }
+        last = m.p
+        return now - lastActive >= 2
+    }
+}
+
 final class Overlay: NSObject {
     let follower = Follower()
     private let cat = CatView(frame: .zero)
@@ -59,6 +90,7 @@ final class Overlay: NSObject {
     private var counts: [UInt32] = [0, 0, 0], keys: UInt32 = 0, typingHidden = false, fade: CGFloat = 1
     private var scroll: CGFloat = 0, monitors: [Any] = [], volume: Float?, volumeEvent: Float?, busyUntil: CFTimeInterval = 0, menuOpen = false, observers: [NSObjectProtocol] = []
     private var arrowSig = "", glyphSig = ""
+    private var fullScreen: CGRect?, activity = FullScreen()
     let yarn = Yarn(), power = PowerLayer()
     /// Self-test only: replaces the real mouse.
     var script: ((Double) -> MouseSample?)?
@@ -78,7 +110,7 @@ final class Overlay: NSObject {
 
     func start() {
         guard !running else { return }
-        running = true; before = 0
+        running = true; before = 0; slow = 1; fullScreen = nil; activity = FullScreen()
         counts = readCounts(); keys = CGEventSource.counterForEventType(.combinedSessionState, eventType: .keyDown)
         volume = SystemVolume.read(); arrowSig = Self.signature(NSCursor.arrow)
         follower.jump(to: CGPoint(x: NSEvent.mouseLocation.x + 60, y: NSEvent.mouseLocation.y + 30))
@@ -123,7 +155,8 @@ final class Overlay: NSObject {
     /// Things that only need checking a few times a second.
     private func slowPoll() {
         if let v = SystemVolume.read() { if let o = volume, abs(o - v) > 0.004 { volumeEvent = v }; volume = v }
-        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        fullScreen = FullScreen.screen(in: list, at: NSEvent.mouseLocation)
         menuOpen = list.contains { ($0[kCGWindowLayer as String] as? Int) == 101 }
         // Only the arrow is replaced. Text, hand and resize pointers carry meaning, so show those as they are.
         if model.showDot, let c = NSCursor.currentSystem {
@@ -150,17 +183,21 @@ final class Overlay: NSObject {
         var m: MouseSample
         if let s = script { scriptT += dt; guard let x = s(scriptT) else { NSApp.terminate(nil); return }; m = x } else { m = sample() }
 
-        if model.hidePointer, script == nil { if tick % 6 == 0 { SystemPointer.hide() } } else { SystemPointer.show() }
+        // In full screen only the foreground app should control cursor visibility. Release our own hide first.
+        let replace = model.hidePointer && script == nil && fullScreen == nil
+        if replace { if tick % 6 == 0 { SystemPointer.hide() } } else { SystemPointer.show() }
+        let rest = activity.shouldRest(fullScreen: fullScreen != nil, hidden: fullScreen != nil && !SystemPointer.visible, mouse: m, now: now)
+        let corner = rest ? fullScreen.map { CGPoint(x: $0.maxX, y: $0.minY) } : nil
         let k = CGFloat(model.size) / 100
         follower.size = k; follower.allowSleep = model.naps; follower.toy = model.toy
         let wasP = follower.pos
-        follower.step(dt, m)
+        follower.step(dt, m, corner: corner)
         if script == nil, let c = follower.cue { model.sound(c) }
 
         // Step aside while typing, like the normal pointer does.
         let kc = CGEventSource.counterForEventType(.combinedSessionState, eventType: .keyDown)
         if kc != keys { keys = kc; if model.hideTyping, script == nil, follower.idle > 0.3 { typingHidden = true } }
-        if follower.idle < 0.05 || follower.calm > 30 && follower.anim.act == .play { typingHidden = false }      // the typing is long over: come back and play
+        if rest || follower.idle < 0.05 || follower.calm > 30 && follower.anim.act == .play { typingHidden = false }      // the typing is long over: come back and play
         fade += ((typingHidden ? 0 : 1) - fade) * CGFloat(1 - exp(-10 * dt))
         win.alphaValue = fade * CGFloat(model.opacity)
 
@@ -173,16 +210,18 @@ final class Overlay: NSObject {
         } else if win.frame.size != sz { win.setFrame(CGRect(origin: o, size: sz), display: false) }
         else if o != win.frame.origin { win.setFrameOrigin(o) }
         cat.render(follower.anim, model.current)
-        power.step(dt, model.current, follower, k: q, alpha: win.alphaValue)
+        if !rest { power.step(dt, model.current, follower, k: q, alpha: win.alphaValue) }
+        else if power.showing { power.hide() }
 
-        let showDot = model.showDot && model.hidePointer && !typingHidden
+        let showDot = model.showDot && model.hidePointer && fullScreen == nil && !typingHidden
         dotWin.alphaValue = showDot ? 1 : 0
         dotWin.setFrameOrigin(CGPoint(x: m.p.x - 48, y: m.p.y - 48))
-        yarn.step(dt, pointer: m.p, held: m.left, catDrag: false)
+        yarn.pause(rest, pointer: m.p)
+        if !rest { yarn.step(dt, pointer: m.p, held: m.left, catDrag: false) }
 
         // Napping costs next to nothing: drop the frame rate when little is happening.
         let quiet = follower.idle > 1.5 && hypot(follower.pos.x - wasP.x, follower.pos.y - wasP.y) < 0.05 && !yarn.moving && !power.showing && follower.anim.act != .play
-        let want: Float = follower.anim.act == .sleep && follower.idle > 45 ? 15 : (quiet ? 30 : 60)
+        let want: Float = follower.anim.act == .sleep && (rest || follower.idle > 45) ? 15 : (quiet ? 30 : 60)
         if l.preferredFrameRateRange.preferred != want { l.preferredFrameRateRange = CAFrameRateRange(minimum: min(15, want), maximum: want == 60 ? 120 : want, preferred: want) }
     }
 
@@ -192,6 +231,7 @@ final class Overlay: NSObject {
 /// A ball of yarn that lives on the screen. Drag it, throw it, or let the cat bump into it.
 final class Yarn: NSObject {
     private var win: NSWindow?, view: YarnView?
+    private var paused = false
     private var c = CGPoint.zero, v = CGVector.zero, spin: CGFloat = 0, grabbed = false, lastP = CGPoint.zero
     private let r: CGFloat = 17
     var moving: Bool { win != nil && (grabbed || hypot(v.dx, v.dy) > 3) }
@@ -204,7 +244,13 @@ final class Yarn: NSObject {
             w.contentView = y; win = w; view = y
         }
         c = CGPoint(x: p.x, y: p.y); v = CGVector(dx: .random(in: 380...620) * (Bool.random() ? 1 : -1), dy: .random(in: -300...300))
-        win?.orderFrontRegardless(); place()
+        if !paused { win?.orderFrontRegardless() }
+        place()
+    }
+    func pause(_ pause: Bool, pointer p: CGPoint) {
+        guard paused != pause else { return }
+        paused = pause; grabbed = false; lastP = p
+        if pause { win?.orderOut(nil) } else { win?.orderFrontRegardless() }
     }
     func remove() { win?.orderOut(nil); win = nil; view = nil }
     func recolor() { view?.needsDisplay = true }

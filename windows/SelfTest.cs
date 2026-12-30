@@ -18,8 +18,42 @@ static class SelfTest
     static Follower Fresh() { var f = new Follower { size = 0.72 }; f.jump(new P2(500, 500)); Go(1.5, f, (t, i) => At(500, 500)); return f; }
     static List<Act> Cues(double secs, Func<double, int, MouseSample> g) { var f = Fresh(); var l = new List<Act>(); for (int i = 0; i < (int)(secs * 60); i++) { f.step(1 / 60.0, g(i / 60.0, i)); if (f.cue is Act a) l.Add(a); } return l; }
 
+    static void FullScreenTest()
+    {
+        var screen = new Native.RECT { l = -1920, t = 100, r = 0, b = 1180 };
+        var client = screen; client.t += 32;
+        Check("full screen on a second monitor, not a maximized window", FullScreen.Covers(screen, screen) && !FullScreen.Covers(client, screen));
+        var cursor = new Native.CURSORINFO { cursor = (IntPtr)1, flags = 1 };
+        Check("visible Windows cursor", !FullScreen.Hidden(cursor));
+        cursor.flags = 0; Check("hidden Windows cursor", FullScreen.Hidden(cursor));
+        cursor.flags = 2; Check("suppressed Windows cursor", FullScreen.Hidden(cursor));
+        cursor.flags = 1; cursor.cursor = IntPtr.Zero; Check("game removed the cursor", FullScreen.Hidden(cursor));
+
+        var a = new FullScreen(); var m = At(-960, -640);
+        Check("only rest in full screen", !a.ShouldRest(false, true, m, 0));
+        Check("rest immediately when the game hides the cursor", a.ShouldRest(true, true, m, 1));
+        Check("visible cursor wakes the cat", !a.ShouldRest(true, false, m, 10));
+        Check("wait for two seconds of inactivity", !a.ShouldRest(true, false, m, 11.99) && a.ShouldRest(true, false, m, 12));
+        m.p.x++; Check("movement wakes the cat", !a.ShouldRest(true, false, m, 13));
+        m.scroll = 1; Check("scrolling keeps the cat awake", !a.ShouldRest(true, false, m, 16));
+        m.leftClicks = 1; m.volume = 0.5f; m.typed = true;
+        Check("game input does not wake a hidden pointer", a.ShouldRest(true, true, m, 17));
+
+        var f = Fresh(); f.toy = Plaything.yarn; f.allowSleep = false; f.jump(m.p);
+        var edge = new P2(screen.r, -screen.b);
+        f.step(1 / 60.0, m, edge);
+        Check("runs toward the corner", f.anim.act == Act.run && f.pos.x > m.p.x && f.pos.x < edge.x - 100 && f.pos.y < m.p.y);
+        bool silent = true;
+        for (int i = 0; i < 1200; i++) { m.p.x += i % 2 == 0 ? 100 : -100; f.step(1 / 60.0, m, edge); silent &= f.cue == null; }
+        Check("sleeps quietly inside the lower right corner", silent && f.anim.act == Act.sleep && f.anim.eyes == EyeMode.closed && f.anim.toyShow == 0
+            && f.pos.x > edge.x - 80 && f.pos.x < edge.x - 30 && f.pos.y < edge.y + 60 && f.pos.y > edge.y + 15);
+        var moves = Go(1, f, (t, i) => At(m.p.x, m.p.y));
+        Check("returns to the real cursor without replaying clicks", moves.Contains(Act.run) && !moves.Contains(Act.leftPaw) && f.gap < 45 && f.anim.act == Act.idle);
+    }
+
     public static bool Logic(string path)
     {
+        FullScreenTest();
         var f = Fresh(); Check("settles to idle", f.anim.act == Act.idle, f.anim.act);
         var paw = Rig.ProjectGround(M.cos(f.anim.heading) * 33, M.sin(f.anim.heading) * 33);
         Check("paws rest on the pointer", M.hypot(f.pos.x + paw.x * 0.72 - 500, f.pos.y + paw.y * 0.72 - 501) < 2);

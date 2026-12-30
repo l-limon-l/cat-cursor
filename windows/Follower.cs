@@ -29,11 +29,19 @@ sealed class Follower
     public Act? cue;                    // set for the one frame where a move with a sound begins
     P2? last, trail, downAt;            // trail: dragged behind the pointer like a leash, so the cat faces where it is going
     double velocity, scrollIdle = 9, dirX, runX, runStart, clock, cooldown, nextStretch = 14;
-    float wanted = -2.3f; bool dragging;
+    float wanted = -2.3f; bool dragging, resting;
     readonly List<(double at, double speed)> reversals = new List<(double, double)>();
 
-    public void step(double dt, MouseSample m)
+    public void step(double dt, MouseSample m, P2? corner = null)
     {
+        // A full-screen app owns the mouse. Run to the corner, then stay asleep until it gives the pointer back.
+        if (resting != corner.HasValue)
+        {
+            resting = corner.HasValue; last = downAt = null; trail = pos; dragging = false;
+            reversals.Clear(); dirX = runX = idle = calm = 0; scrollIdle = 9;
+        }
+        if (corner is P2 edge)
+            m = new MouseSample { p = new P2(edge.x - 10 - 60 * size, edge.y + 10 + 28 * size) };
         clock += dt; cooldown -= dt; cue = null;
         var from = last ?? m.p; last = m.p;
         double dx = m.p.x - from.x, moved = hypot(dx, m.p.y - from.y), wasIdle = idle;
@@ -44,7 +52,7 @@ sealed class Follower
         double k = size * shrink; var act = anim.act;
 
         // Shake: several quick left-right reversals. Speed tells petting from shaking.
-        if (dx != 0)
+        if (!resting && dx != 0)
         {
             if (dx * dirX < 0)
             {
@@ -62,14 +70,15 @@ sealed class Follower
         P2 to = new P2(m.p.x - pos.x, m.p.y - pos.y); double dist = hypot(to.x, to.y);
         var tail = trail ?? m.p; double px = m.p.x - tail.x, py = m.p.y - tail.y, leash = hypot(px, py), reachLeash = 12 * k;
         trail = tail;
-        if (leash > reachLeash)
+        if (resting && dist < 12 * k) wanted = -2.35f;    // curl up facing into the screen
+        else if (leash > reachLeash)
         {
             trail = new P2(m.p.x - px / leash * reachLeash, m.p.y - py / leash * reachLeash);
             wanted = (float)Math.Atan2(py / 0.62, px);
         }
         // Settle facing the viewer, so the body never hides what the pointer is on for long.
         else if (idle > 0.35 && !m.left && act != Act.fall && act != Act.purr) wanted = cos(wanted) <= 0 ? -2.35f : -0.8f;
-        bool locked = (act == Act.fall || act == Act.purr) && !anim.finished;
+        bool locked = !resting && (act == Act.fall || act == Act.purr) && !anim.finished;
         if (!locked)
         {
             float turn = wrapAngle(wanted - anim.heading);
@@ -81,7 +90,7 @@ sealed class Follower
         }
         else anim.turnRate = 0;
         var g = Rig.ProjectGround(cos(anim.heading) * 33, sin(anim.heading) * 33);
-        double ex = m.p.x - g.x * k - pos.x, ey = m.p.y - (g.y * k - 1) - pos.y, err = hypot(ex, ey), speed = 0;
+        double ex = resting ? to.x : to.x - g.x * k, ey = resting ? to.y : to.y - (g.y * k - 1), err = hypot(ex, ey), speed = 0;
         gap = dist;
         // Busy spinning or purring: stay put, but glide along if the pointer leaves.
         double pullIn = locked ? Math.Max(0, 1 - 90 / Math.Max(err, 1)) : 1;
@@ -101,7 +110,8 @@ sealed class Follower
         scrollIdle = m.scroll != 0 ? 0 : scrollIdle + dt;
         bool moving = unit > 26 || err > 9 * k;
         void Hit(Act a) { anim.play(a, true); cue = a; }
-        if (shake is Act s)
+        if (resting) anim.play(!moving ? Act.sleep : unit > 190 ? Act.run : Act.walk);
+        else if (shake is Act s)
         {
             if (s == Act.fall) { anim.heading = cos(anim.heading) <= 0 ? -2.75f : -0.4f; wanted = anim.heading; }
             Hit(s);

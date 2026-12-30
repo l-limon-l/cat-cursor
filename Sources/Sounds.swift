@@ -1,6 +1,6 @@
 import AVFoundation
 
-/// Short sounds for what the cat does. The files are made by promo/sound.py.
+/// Short sounds for what the cat does. Both apps share the recordings in Sounds/.
 final class Sounds {
     static let shared = Sounds()
     static let names = ["tap", "tap2", "roll", "purr", "fall"] + Animal.allCases.map { "voice-\($0.rawValue)" }
@@ -31,7 +31,10 @@ final class Sounds {
             players[n] = (0..<(n.hasPrefix("tap") ? 4 : 1)).compactMap { _ in try? AVAudioPlayer(contentsOf: u) }
         }
         guard let l = players[n], let p = l.first(where: { !$0.isPlaying }) ?? l.first else { return false }
-        if p.isPlaying { if l.count == 1, p.currentTime < 0.45 { return true }; p.currentTime = 0 }   // holding a volume key must not stutter
+        if p.isPlaying {
+            if l.count == 1 { return true }   // let the whole voice finish while a volume key is held
+            p.currentTime = 0
+        }
         p.volume = volume
         return p.play()
     }

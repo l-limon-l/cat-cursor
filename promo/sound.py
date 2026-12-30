@@ -1,7 +1,20 @@
 """Makes the promo's soundtrack from scratch: sound.py <out folder> writes music.wav, effects.wav and mix.wav (36 s).
-sound.py app <out folder> writes the short sounds the app plays.
+sound.py app <out folder> exports the shared recordings from Sounds/.
 Times match the storyboard in main.swift. Needs numpy."""
 import sys, wave
+
+if sys.argv[1] == "app":
+    from pathlib import Path
+    import shutil
+
+    source = Path(__file__).resolve().parent.parent / "Sounds"
+    out = Path(sys.argv[2]).resolve()
+    if out != source:
+        out.mkdir(parents=True, exist_ok=True)
+        for clip in source.glob("*.wav"):
+            shutil.copyfile(clip, out / clip.name)
+    sys.exit()
+
 import numpy as np
 
 SR, LEN = 48000, 36.0
@@ -90,27 +103,6 @@ def save(path, x):
     x = np.clip(x, -1, 1)
     with wave.open(path, "wb") as o:
         o.setnchannels(x.ndim); o.setsampwidth(2); o.setframerate(SR); o.writeframes((x * 32000).astype("<i2").tobytes())
-
-if sys.argv[1] == "app":
-    def join(d, *parts):
-        o = np.zeros(int(SR * d))
-        for t0, s, g in parts: i = int(t0 * SR); s = s[:len(o) - i]; o[i:i + len(s)] += s * g
-        return fade(o, 0.002, 0.05)
-    t = T(1.9); p = band(noise(1.9), 90, 650) * (0.12 + np.maximum(0, np.sin(2 * np.pi * 25 * t)) ** 2) * (0.7 + 0.3 * np.sin(2 * np.pi * 0.8 * t))
-    yip = lambda: voice(0.2, [(0, 620), (0.3, 1050), (1, 520)], [(0, 500, 2300, 3400), (0.5, 1000, 1700, 3300), (1, 600, 1300, 3000)])
-    squeak = lambda: voice(0.17, [(0, 1150), (0.4, 1750), (1, 1300)], [(0, 1200, 2600, 4200), (1, 1500, 3000, 4500)], 0.01)
-    woof = lambda: voice(0.2, [(0, 260), (0.2, 430), (1, 190)], [(0, 400, 900, 2400), (0.35, 800, 1300, 2600), (1, 400, 800, 2300)], 0.08)
-    out = {
-        "tap": (tap(), 0.45), "tap2": (np.interp(np.arange(0, 2400, 0.8), np.arange(2400), tap()), 0.4),
-        "roll": (join(0.55, (0, slide(300, 640, 0.28, 0.05), 0.8), (0.24, slide(640, 340, 0.28, 0.05), 0.8)), 0.25),
-        "purr": (fade(p, 0.25, 0.4), 0.7),
-        "fall": (join(1.9, (0, slide(1300, 260, 0.45), 0.45), (0.45, kick(), 1.0), *[(0.7 + i * 0.17, bell(88 + [0, 4, 7, 4][i % 4], 0.35), 0.2) for i in range(6)]), 0.7),
-        "voice-cat": (meow(0.7, 590), 0.7), "voice-fox": (join(0.5, (0, yip(), 1), (0.24, yip(), 1)), 0.6),
-        "voice-bunny": (join(0.42, (0, squeak(), 1), (0.2, squeak(), 1)), 0.45), "voice-dog": (join(0.55, (0, woof(), 1), (0.28, woof(), 1)), 0.75),
-        "voice-bear": (voice(0.9, [(0, 95), (0.3, 135), (1, 80)], [(0, 350, 800, 2200), (0.35, 750, 1150, 2400), (1, 400, 750, 2100)], 0.25), 0.8),
-        "voice-picture": (join(0.35, (0, pop(480), 1), (0.12, pop(720), 1)), 0.5)}
-    for n, (s, g) in out.items(): save(f"{sys.argv[2]}/{n}.wav", s / np.abs(s).max() * g)
-    sys.exit()
 
 for a, b in ((0.4, 1.2), (1.75, 2.4), (3.25, 3.8), (4.85, 5.65), (6.15, 6.6)):            # little paws
     for i, t in enumerate(np.arange(a, b, 0.095)): put(fx, t, step(), 0.3, 0.25 * (-1) ** i)

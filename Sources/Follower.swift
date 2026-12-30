@@ -25,13 +25,22 @@ final class Follower {
     private var trail: CGPoint?           // dragged behind the pointer like a leash, so the cat faces where it is going
     private var velocity = 0.0
     private var wanted: Float = -2.3
-    private var downAt: CGPoint?, dragging = false, scrollIdle: Double = 9
+    private var downAt: CGPoint?, dragging = false, resting = false, scrollIdle: Double = 9
     private var reversals: [(at: Double, speed: Double)] = [], dirX: CGFloat = 0, runX: CGFloat = 0, runStart: Double = 0
     private var clock: Double = 0, cooldown: Double = 0, nextStretch = 14.0
     private(set) var calm: Double = 0
     private var playFrom = 12.0, playFor = 15.0     // calm: no mouse and no keyboard
 
-    func step(_ dt: Double, _ m: MouseSample) {
+    func step(_ dt: Double, _ sample: MouseSample, corner: CGPoint? = nil) {
+        // A full-screen app owns the mouse. Run to the corner, then stay asleep until it gives the pointer back.
+        if resting != (corner != nil) {
+            resting = corner != nil; last = nil; downAt = nil; trail = pos; dragging = false
+            reversals.removeAll(); dirX = 0; runX = 0; idle = 0; calm = 0; scrollIdle = 9
+        }
+        var m = sample
+        if let edge = corner {
+            m = MouseSample(p: CGPoint(x: edge.x - 10 - 60 * size, y: edge.y + 10 + 28 * size))
+        }
         clock += dt; cooldown -= dt; cue = nil
         let from = last ?? m.p; last = m.p
         let dx = m.p.x - from.x, moved = hypot(dx, m.p.y - from.y)
@@ -43,7 +52,7 @@ final class Follower {
         let k = size * shrink, act = anim.act
 
         // Shake: several quick left-right reversals. Speed tells petting from shaking.
-        if dx != 0 {
+        if !resting, dx != 0 {
             if dx * dirX < 0 {
                 if abs(runX) > 14, clock - runStart < 0.6 { reversals.append((clock, Double(abs(runX)) / max(0.01, clock - runStart))) }
                 runX = 0; runStart = clock
@@ -65,7 +74,8 @@ final class Follower {
         let to = CGPoint(x: m.p.x - pos.x, y: m.p.y - pos.y), dist = hypot(to.x, to.y)
         let tail = trail ?? m.p, pull = CGPoint(x: m.p.x - tail.x, y: m.p.y - tail.y), leash = hypot(pull.x, pull.y), reachLeash = 12 * k
         trail = tail
-        if leash > reachLeash {
+        if resting, dist < 12 * k { wanted = -2.35 }    // curl up facing into the screen
+        else if leash > reachLeash {
             trail = CGPoint(x: m.p.x - pull.x / leash * reachLeash, y: m.p.y - pull.y / leash * reachLeash)
             wanted = atan2(Float(pull.y) / 0.62, Float(pull.x))
         }
@@ -73,7 +83,7 @@ final class Follower {
             // Settle facing the viewer, so the body never hides what the pointer is on for long.
             wanted = cos(wanted) <= 0 ? -2.35 : -0.8
         }
-        let locked = (act == .fall || act == .purr) && !anim.finished
+        let locked = !resting && (act == .fall || act == .purr) && !anim.finished
         if !locked {
             var turn = wrapAngle(wanted - anim.heading)
             // Turn around through the front, so the face stays in view.
@@ -82,7 +92,7 @@ final class Follower {
             anim.heading = wrapAngle(anim.heading + now)
             anim.turnRate += (now / Float(dt) - anim.turnRate) * Float(1 - exp(-20 * dt))
         } else { anim.turnRate = 0 }
-        let q = paw(anim.heading), goal = CGPoint(x: m.p.x - q.x, y: m.p.y - q.y)
+        let q = resting ? CGPoint.zero : paw(anim.heading), goal = CGPoint(x: m.p.x - q.x, y: m.p.y - q.y)
         let ex = goal.x - pos.x, ey = goal.y - pos.y, err = hypot(ex, ey)
         gap = dist
         var speed: CGFloat = 0
@@ -103,7 +113,8 @@ final class Follower {
         if !m.left { downAt = nil; dragging = false } else if let d = downAt, hypot(m.p.x - d.x, m.p.y - d.y) > 6 { dragging = true }
         scrollIdle = m.scroll != 0 ? 0 : scrollIdle + dt
         let moving = unit > 26 || err > 9 * k
-        if let s = shake {
+        if resting { anim.play(!moving ? .sleep : unit > 190 ? .run : .walk) }
+        else if let s = shake {
             if s == .fall { anim.heading = cos(anim.heading) <= 0 ? -2.75 : -0.4; wanted = anim.heading }
             anim.play(s, restart: true); cue = s
         }

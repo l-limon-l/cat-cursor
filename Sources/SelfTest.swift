@@ -13,6 +13,33 @@ enum SelfTest {
         func at(_ x: CGFloat, _ y: CGFloat) -> MouseSample { var m = MouseSample(); m.p = CGPoint(x: x, y: y); return m }
         func fresh() -> Follower { let f = Follower(); f.size = 0.72; f.jump(to: CGPoint(x: 500, y: 500)); _ = run(1.5, f) { _, _ in at(500, 500) }; return f }
 
+        // Full-screen games can keep sending mouse events while the pointer is hidden.
+        do {
+            let screen = CGRect(x: -1920, y: -1180, width: 1920, height: 1080)
+            let bounds = FullScreen.quartzBounds(screen, primaryTop: 1080, inset: 32)
+            check("full-screen bounds on a second display", bounds == CGRect(x: -1920, y: 1212, width: 1920, height: 1048))
+            var a = FullScreen(), m = at(-960, -640)
+            check("only rest in full screen", !a.shouldRest(fullScreen: false, hidden: true, mouse: m, now: 0))
+            check("rest immediately when the game hides the cursor", a.shouldRest(fullScreen: true, hidden: true, mouse: m, now: 1))
+            check("visible cursor wakes the cat", !a.shouldRest(fullScreen: true, hidden: false, mouse: m, now: 10))
+            check("wait for two seconds of inactivity", !a.shouldRest(fullScreen: true, hidden: false, mouse: m, now: 11.99) && a.shouldRest(fullScreen: true, hidden: false, mouse: m, now: 12))
+            m.p.x += 1; check("movement wakes the cat", !a.shouldRest(fullScreen: true, hidden: false, mouse: m, now: 13))
+            m.scroll = 1; check("scrolling keeps the cat awake", !a.shouldRest(fullScreen: true, hidden: false, mouse: m, now: 16))
+            m.leftClicks = 1; m.volume = 0.5; m.typed = true
+            check("game input does not wake a hidden pointer", a.shouldRest(fullScreen: true, hidden: true, mouse: m, now: 17))
+
+            let f = fresh(), edge = CGPoint(x: screen.maxX, y: screen.minY)
+            f.toy = .yarn; f.allowSleep = false; f.jump(to: m.p)
+            f.step(1 / 60, m, corner: edge)
+            check("runs toward the corner", f.anim.act == .run && f.pos.x > m.p.x && f.pos.x < edge.x - 100 && f.pos.y < m.p.y)
+            var silent = true
+            for i in 0..<1200 { m.p.x += i % 2 == 0 ? 100 : -100; f.step(1 / 60, m, corner: edge); silent = silent && f.cue == nil }
+            check("sleeps quietly inside the lower right corner", silent && f.anim.act == .sleep && f.anim.eyes == .closed && f.anim.toyShow == 0
+                  && f.pos.x > edge.x - 80 && f.pos.x < edge.x - 30 && f.pos.y < edge.y + 60 && f.pos.y > edge.y + 15)
+            let moves = run(1, f) { _, _ in at(m.p.x, m.p.y) }
+            check("returns to the real cursor without replaying clicks", moves.contains(.run) && !moves.contains(.leftPaw) && f.gap < 45 && f.anim.act == .idle)
+        }
+
         var f = fresh(); check("settles to idle", f.anim.act == .idle, f.anim.act.rawValue)
         let paw = projectGround(cos(f.anim.heading) * 33, sin(f.anim.heading) * 33)
         check("paws rest on the pointer", hypot(f.pos.x + CGFloat(paw.x) * 0.72 - 500, f.pos.y + CGFloat(paw.y) * 0.72 - 501) < 2)
