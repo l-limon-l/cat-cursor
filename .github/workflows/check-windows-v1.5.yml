@@ -2,7 +2,7 @@ name: Verify Cat Cursor 1.5 on Windows
 on:
   push:
     branches: [release-assets]
-    paths: ['.github/workflows/check-windows-v1.5.yml']
+    paths: ['.github/workflows/check-windows-v1.5.yml', 'checks/FullScreen.cs']
 permissions:
   contents: read
 jobs:
@@ -13,7 +13,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 6433c61f85d150194966a65a9dc798c09314b939
           persist-credentials: false
       - name: Check the packaged executable
         shell: pwsh
@@ -34,4 +33,16 @@ jobs:
               if (Test-Path "$env:TEMP\catcursor-error.txt") { Get-Content "$env:TEMP\catcursor-error.txt" }
               throw "$mode test failed: $($p.ExitCode)"
             }
+          }
+      - name: Check the overlay in a borderless full-screen window
+        shell: powershell
+        run: |
+          Add-Type -Path checks/FullScreen.cs -ReferencedAssemblies System.Windows.Forms,System.Drawing
+          $env:CATCURSOR_DIR = "$pwd\settings\fullscreen"
+          $p = Start-Process 'app/Cat Cursor.exe' -ArgumentList '--background' -PassThru
+          try {
+            Start-Sleep -Seconds 5
+            [FullScreenCheck]::Run()
+          } finally {
+            if (!$p.HasExited) { $p.Kill() }
           }
