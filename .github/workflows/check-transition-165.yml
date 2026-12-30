@@ -81,9 +81,13 @@ jobs:
                 if ((Get-FileHash $app).Hash -ne (Get-FileHash $new).Hash) { throw 'The executable was not replaced' }
                 if ((Get-Content "$dir\settings\settings.json" -Raw | ConvertFrom-Json).selected -ne 'siamese') { throw 'Style changed' }
                 "PASS $mode 1.6.4 to 1.6.5 with settings preserved"
-              } elseif ($mode -eq 'basic' -and $result -match 'win32=740') {
+              } elseif ($mode -eq 'basic' -and $result -match '->S-1-16-8192 (win32=740|prepared=False)$') {
+                # With a restricted desktop the worker can exit before it signals
+                # readiness. Check the actual installation in either failure mode.
                 if ((Get-FileHash $app).Hash -ne (Get-FileHash 'original\Cat Cursor.exe').Hash) { throw 'Original was changed' }
-                "PASS a standard copy cannot request elevation in the background and stays on 1.6.4"
+                if (Get-ChildItem -Force "$dir\.CatCursor-*") { throw 'Unexpected staging files' }
+                if ((Get-Content "$dir\settings\settings.json" -Raw | ConvertFrom-Json).selected -ne 'siamese') { throw 'Style changed' }
+                "PASS restricted update did not install, original 1.6.4 and settings remain intact"
               } else { throw 'Unexpected transition result' }
             } finally {
               Get-Process UpgradeTest -ErrorAction SilentlyContinue | Where-Object Path -eq $app | Stop-Process -Force
