@@ -14,6 +14,17 @@ struct MouseSample
     public double scroll;
     public float? volume;                               // set when the volume just changed
     public bool busy, small, typed;
+    public P2? watch;     // safe place to sit beside the caret, in screen points
+    public bool faceRight;
+
+    public void WatchBeside(P2 anchor, P2 lower, P2 upper, double k)
+    {
+        faceRight = anchor.x - lower.x > 110 * k;
+        double x = anchor.x + (faceRight ? -55 : 55) * k;
+        double y = upper.y - anchor.y > 120 * k + 8 ? anchor.y + 32 * k + 8 : anchor.y - 96 * k - 24;
+        watch = new P2(Math.Max(lower.x + 55 * k, Math.Min(upper.x - 55 * k, x)),
+                       Math.Max(lower.y + 32 * k, Math.Min(upper.y - 85 * k, y)));
+    }
 }
 
 /// Decides what the cat does and where it stands. Position is the cat's feet.
@@ -32,20 +43,48 @@ sealed class Follower
     float wanted = -2.3f; bool dragging, resting;
     readonly List<(double at, double speed)> reversals = new List<(double, double)>();
 
+    double cornerTime, speedLimit, watchUntil, scrollAmount;
+    public bool Watching { get; private set; }
+    P2 watchSpot;
+    float watchHeading;
+
+    // Keep the whole routine near the lower edge. The trip to the corner is not part of the nap.
+    P2 Corner(P2 edge, double dt, out Act pose)
+    {
+        double x = edge.x - 10 - 60 * size, y = edge.y + 10 + 32 * size;
+        if (cornerTime > 0 || hypot(x - pos.x, y - pos.y) < 3) cornerTime += dt;
+        double t = cornerTime % 48;
+        float outwards = smooth((float)((t - 10) / 1.8)), back = smooth((float)((t - 23) / 1.8));
+        pose = t < 8 || t >= 28 ? (allowSleep ? Act.sleep : Act.sit)
+             : t < 9 ? (allowSleep ? Act.wake : Act.idle)
+             : t < 10 || t >= 25 && t < 26.3 ? Act.stretch
+             : t >= 12 && t < 21 && toy != Plaything.none ? Act.play : Act.sit;
+        return new P2(x - 80 * size * (outwards - back), y);
+    }
+
     public void step(double dt, MouseSample m, P2? corner = null)
     {
-        // A full-screen app owns the mouse. Run to the corner, then stay asleep until it gives the pointer back.
+        // The foreground app owns the mouse. Ignore gameplay input while the cat is in its corner.
         if (resting != corner.HasValue)
         {
             resting = corner.HasValue; last = downAt = null; trail = pos; dragging = false;
-            reversals.Clear(); dirX = runX = idle = calm = 0; scrollIdle = 9;
+            reversals.Clear(); dirX = runX = idle = calm = cornerTime = watchUntil = 0; scrollIdle = 9;
         }
-        if (corner is P2 edge)
-            m = new MouseSample { p = new P2(edge.x - 10 - 60 * size, edge.y + 10 + 28 * size) };
+        Act cornerAct = Act.idle;
+        if (corner is P2 edge) m = new MouseSample { p = Corner(edge, dt, out cornerAct) };
         clock += dt; cooldown -= dt; cue = null;
         var from = last ?? m.p; last = m.p;
         double dx = m.p.x - from.x, moved = hypot(dx, m.p.y - from.y), wasIdle = idle;
         if (moved > 0.5 || m.leftClicks + m.rightClicks + m.otherClicks > 0 || m.scroll != 0) idle = 0; else idle += dt;
+        if (idle == 0 || m.left || m.right || m.other || m.volume != null) watchUntil = 0;
+        else if (m.typed && m.watch is P2 focus)
+        {
+            watchSpot = focus; watchUntil = clock + 1.65; anim.KeyBeat();
+            watchHeading = m.faceRight ? -0.8f : -2.35f;
+        }
+        bool watching = clock < watchUntil;
+        Watching = watching;
+        if (watching) m.p = watchSpot;
         if (idle < wasIdle) nextStretch = random(12, 17);
         if (idle == 0 || m.typed) { if (calm > 0) { playFrom = random(11, 14); playFor = random(14, 20); } calm = 0; } else calm += dt;
         shrink += ((m.small ? 0.62 : 1) - shrink) * (1 - Math.Exp(-12 * dt));
@@ -70,15 +109,17 @@ sealed class Follower
         P2 to = new P2(m.p.x - pos.x, m.p.y - pos.y); double dist = hypot(to.x, to.y);
         var tail = trail ?? m.p; double px = m.p.x - tail.x, py = m.p.y - tail.y, leash = hypot(px, py), reachLeash = 12 * k;
         trail = tail;
-        if (resting && dist < 12 * k) wanted = -2.35f;    // curl up facing into the screen
+        if (watching && dist < 55 * k) wanted = watchHeading;
+        else if (resting && Math.Abs(dx) > 0.01 && dist < 12 * k) wanted = dx > 0 ? -0.35f : -2.8f;
+        else if (resting && dist < 12 * k) wanted = -2.35f;    // curl up facing into the screen
         else if (leash > reachLeash)
         {
             trail = new P2(m.p.x - px / leash * reachLeash, m.p.y - py / leash * reachLeash);
             wanted = (float)Math.Atan2(py / 0.62, px);
         }
         // Settle facing the viewer, so the body never hides what the pointer is on for long.
-        else if (idle > 0.35 && !m.left && act != Act.fall && act != Act.purr) wanted = cos(wanted) <= 0 ? -2.35f : -0.8f;
-        bool locked = !resting && (act == Act.fall || act == Act.purr) && !anim.finished;
+        else if (idle > 0.35 && dist < 60 * k && !m.left && act != Act.fall && act != Act.purr) wanted = cos(wanted) <= 0 ? -2.35f : -0.8f;
+        bool locked = !resting && !watching && (act == Act.fall || act == Act.purr) && !anim.finished;
         if (!locked)
         {
             float turn = wrapAngle(wanted - anim.heading);
@@ -90,14 +131,18 @@ sealed class Follower
         }
         else anim.turnRate = 0;
         var g = Rig.ProjectGround(cos(anim.heading) * 33, sin(anim.heading) * 33);
-        double ex = resting ? to.x : to.x - g.x * k, ey = resting ? to.y : to.y - (g.y * k - 1), err = hypot(ex, ey), speed = 0;
+        double ex = resting || watching ? to.x : to.x - g.x * k, ey = resting || watching ? to.y : to.y - (g.y * k - 1), err = hypot(ex, ey), speed = 0;
         gap = dist;
         // Busy spinning or purring: stay put, but glide along if the pointer leaves.
         double pullIn = locked ? Math.Max(0, 1 - 90 / Math.Max(err, 1)) : 1;
-        if (pullIn > 0)
+        // Accelerate into a run, cap long jumps, and brake before the paws reach the pointer.
+        double remaining = err * pullIn, accel = m.left ? 15000 : 6200;
+        double cruise = Math.Min(m.left ? 1900 : 1160, Math.Sqrt(2 * accel * remaining));
+        speedLimit = Math.Min(cruise, speedLimit + accel * dt);
+        if (remaining > 0)
         {
-            double f = (1 - Math.Exp(-(m.left ? 22.0 : 11.0) * dt)) * pullIn;
-            pos.x += ex * f; pos.y += ey * f; speed = err * f / dt;
+            double distance = Math.Min(speedLimit * dt, remaining * (1 - Math.Exp(-(m.left ? 22 : 11) * dt)));
+            pos.x += ex * distance / err; pos.y += ey * distance / err; speed = distance / dt;
         }
         double unit = speed / k;        // rig units per second
         double push = (unit - velocity) * (1 - Math.Exp(-9 * dt)); velocity += push;
@@ -107,10 +152,16 @@ sealed class Follower
         anim.held = m.left || m.right || m.other;
         if (m.leftClicks > 0) downAt = m.p;
         if (!m.left) { downAt = null; dragging = false; } else if (downAt is P2 d && hypot(m.p.x - d.x, m.p.y - d.y) > 6) dragging = true;
+        if (m.scroll != 0) scrollAmount = m.scroll;
         scrollIdle = m.scroll != 0 ? 0 : scrollIdle + dt;
         bool moving = unit > 26 || err > 9 * k;
         void Hit(Act a) { anim.play(a, true); cue = a; }
-        if (resting) anim.play(!moving ? Act.sleep : unit > 190 ? Act.run : Act.walk);
+        if (resting)
+        {
+            anim.toys = toy;
+            anim.play(moving ? (unit > 190 ? Act.run : Act.walk) : cornerAct);
+        }
+        else if (watching) anim.play(err < 30 * k ? Act.typing : unit > 190 ? Act.run : Act.walk);
         else if (shake is Act s)
         {
             if (s == Act.fall) { anim.heading = cos(anim.heading) <= 0 ? -2.75f : -0.4f; wanted = anim.heading; }
@@ -126,7 +177,14 @@ sealed class Follower
             if (again) anim.step(0.13f);        // already talking: skip the pop-in
         }
         else if (act.Duration() != null && !anim.finished && !(moving && (act == Act.stretch || act == Act.wake) && dist > 70 * k)) { }
-        else if (scrollIdle < 0.32 && (Math.Abs(m.scroll) > 0 || act == Act.roll)) { if (act != Act.roll) cue = Act.roll; anim.play(Act.roll); }
+        else if (act == Act.roll && anim.t < anim.rollDuration) { }    // finish on the paws
+        else if (m.scroll != 0 || act == Act.roll && scrollIdle < 0.14)
+        {
+            if (act != Act.roll) cue = Act.roll;
+            anim.rollDirection = scrollAmount > 0 ? -1 : 1;
+            anim.rollDuration = clamp(0.61f - 0.012f * (float)Math.Abs(scrollAmount), 0.44f, 0.6f);
+            anim.play(Act.roll, true);
+        }
         else if (moving)
         {
             if (act == Act.sleep && anim.t > 3 && dist < 90 * k) anim.play(Act.wake);
@@ -144,8 +202,7 @@ sealed class Follower
         else anim.play(Act.idle);
 
         anim.gait = anim.act == Act.run ? (float)Math.Min(3.4, Math.Max(2, unit / 120)) : (float)Math.Min(2.6, Math.Max(1.1, unit / 55));
-        if (m.scroll != 0) anim.rollSpeed = clamp((float)Math.Abs(m.scroll) * 1.1f + 4, 4, 16) * (m.scroll > 0 ? -1 : 1);
         anim.step((float)dt);
     }
-    public void jump(P2 p) { pos = p; last = p; trail = null; }
+    public void jump(P2 p) { pos = p; last = p; trail = null; speedLimit = 0; }
 }

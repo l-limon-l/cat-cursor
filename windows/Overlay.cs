@@ -77,6 +77,12 @@ sealed class FullScreen
         return screen.all;
     }
 
+    public static Native.RECT? Display(Native.POINT p)
+    {
+        var screen = new Native.MONITORINFO { size = 40 };
+        return Native.GetMonitorInfo(Native.MonitorFromPoint(p, 2), ref screen) ? screen.all : (Native.RECT?)null;
+    }
+
     public static bool Hidden(Native.CURSORINFO cursor)
     {
         const int showing = 1, suppressed = 2;
@@ -85,10 +91,10 @@ sealed class FullScreen
 
     public bool ShouldRest(bool fullScreen, bool hidden, MouseSample m, double now)
     {
-        if (!fullScreen || hidden) { last = null; return fullScreen; }
+        if (hidden || !fullScreen) { last = null; return hidden; }
         // Use the on-screen position. Raw mouse input can move a camera while the pointer stays put.
         if (!last.HasValue || last.Value.x != m.p.x || last.Value.y != m.p.y ||
-            m.leftClicks + m.rightClicks + m.otherClicks > 0 || m.scroll != 0) lastActive = now;
+            m.leftClicks + m.rightClicks + m.otherClicks > 0 || m.scroll != 0 || m.watch.HasValue) lastActive = now;
         last = m.p;
         return now - lastActive >= 2;
     }
@@ -117,6 +123,15 @@ sealed class Overlay
 
     static bool Down(int key) => (Native.GetAsyncKeyState(key) & 0x8000) != 0;
 
+    // Only the insertion point rectangle is used. No key codes or text are requested.
+    static Native.POINT? Caret()
+    {
+        var gt = new Native.GUITHREAD { size = System.Runtime.InteropServices.Marshal.SizeOf(typeof(Native.GUITHREAD)) };
+        if (!Native.GetGUIThreadInfo(0, ref gt) || gt.caret == IntPtr.Zero || gt.rc.b <= gt.rc.t) return null;
+        var p = new Native.POINT { x = gt.rc.l, y = gt.rc.t };
+        return Native.ClientToScreen(gt.caret, ref p) && Native.MonitorFromPoint(p, 0) != IntPtr.Zero ? p : (Native.POINT?)null;
+    }
+
     void Loop()
     {
         Native.timeBeginPeriod(1);
@@ -125,10 +140,12 @@ sealed class Overlay
             yarn = new Yarn(); follower = new Follower();
             Native.GetCursorPos(out var at); double S = Native.Scale(at), before = 0, slow = 1, raise = 0, fade = 1, scripted = 0;
             follower.jump(new P2(at.x / S + 60, -at.y / S + 30)); win.Canvas(8, 8).Clear(); win.Present(at.x, at.y, 0); win.Show(true);
-            float? volume = SystemVolume.Read(), said = null; bool busy = false, menu = false, typing = false, swapped = false, deaf = false; uint lastInput = 0; string pointer = "";
+            float? volume = SystemVolume.Read(), said = null; bool busy = false, menu = false, swapped = false, deaf = false; uint lastInput = 0; string pointer = "";
             var activity = new FullScreen();
             Native.RECT? fullScreen = null;
-            bool away = false, locked = false;
+            bool away = false, locked = false, textHidden = false;
+            double textUntil = 0;
+            IntPtr editor = IntPtr.Zero;
             var clock = System.Diagnostics.Stopwatch.StartNew();
             while (!stop)
             {
@@ -149,12 +166,12 @@ sealed class Overlay
                     var hears = script == null ? hearing() : Hearing.all; deaf = hears != Hearing.all;
                     away = hears == Hearing.elsewhere;
                     fullScreen = away || script != null ? null : FullScreen.At(at);
-                    locked = fullScreen.HasValue && Native.GetClipCursor(out var clip) && clip.r - clip.l <= 1 && clip.b - clip.t <= 1;
+                    locked = !away && script == null && Native.GetClipCursor(out var clip) && clip.r - clip.l <= 1 && clip.b - clip.t <= 1;
                     if (!away) win.Raise();     // the taskbar comes forward whenever it is used
                 }
                 // Something was typed if Windows saw input and the mouse did nothing. No key is ever read.
                 // Windows hides clicks in administrator programs from us, so there the guess would be wrong.
-                var li = new Native.LASTINPUT { size = 8 }; Native.GetLastInputInfo(ref li); bool typed = li.time != lastInput && ears.events == 0; lastInput = li.time;
+                var li = new Native.LASTINPUT { size = 8 }; Native.GetLastInputInfo(ref li); bool typed = lastInput != 0 && li.time != lastInput && ears.events == 0; lastInput = li.time;
                 MouseSample m;
                 if (script != null) { scripted += dt; if (!(script(scripted) is MouseSample x)) { done?.Invoke(); return; } m = x; }
                 else
@@ -164,20 +181,34 @@ sealed class Overlay
                 }
                 ears.left = ears.right = ears.other = ears.events = 0; ears.scroll = 0;
 
-                bool rest = activity.ShouldRest(fullScreen.HasValue, locked || (known && FullScreen.Hidden(ci)), m, now);
-                P2? corner = rest && fullScreen is Native.RECT screen ? new P2(screen.r / S, -screen.b / S) : (P2?)null;
-                if (typed && !deaf && model.set.hideTyping && follower.idle > 0.3) typing = true;
                 double k = model.set.size / 100; follower.size = k; follower.allowSleep = model.set.naps; follower.toy = Toys.Read(model.set.toy);
+                bool hidden = script == null && !away && known && FullScreen.Hidden(ci);
+                if (editor != IntPtr.Zero && Native.GetForegroundWindow() != editor)
+                {
+                    textUntil = 0; textHidden = false; editor = IntPtr.Zero;
+                }
+                if (!hidden || locked) textHidden = false;
+                if (m.typed && !deaf && script == null && !locked)
+                {
+                    var caret = Caret();
+                    if (caret.HasValue || known && ci.cursor == SystemPointer.Text) { textUntil = now + 1.65; editor = Native.GetForegroundWindow(); }
+                    var anchor = caret ?? at;
+                    if (model.set.watchTyping && FullScreen.Display(anchor) is Native.RECT bounds)
+                        m.WatchBeside(new P2(anchor.x / S, -anchor.y / S), new P2(bounds.l / S, -bounds.b / S), new P2(bounds.r / S, -bounds.t / S), k);
+                }
+                // Windows can hide the I-beam while editing. A game capture takes precedence.
+                if (hidden && now < textUntil && !locked) textHidden = true;
+                bool rest = activity.ShouldRest(fullScreen.HasValue, locked || hidden && !textHidden, m, now);
+                P2? corner = rest && FullScreen.Display(at) is Native.RECT screen ? new P2(screen.r / S, -screen.b / S) : (P2?)null;
                 var was = follower.pos; follower.step(dt, m, corner);
                 if (!away && script == null && follower.cue is Act cue) model.Sound(cue);
-                if (rest || follower.idle < 0.05 || deaf || follower.calm > 30 && follower.anim.act == Act.play) typing = false;     // long over: come back and play
-
-                // The arrow becomes the dot. Asked again now and then, because Windows reloads its pointers when the theme changes.
-                string want = script != null || !model.set.hidePointer || away || rest ? "own" : (model.set.showDot && !typing ? "dot" : "none") + S;
-                if (want != pointer || raise > 2) { if (want == "own") SystemPointer.Restore(); else SystemPointer.Replace(want.StartsWith("dot"), S); pointer = want; }
+                // Windows can reload its pointers when the theme changes.
+                CursorMark? marker = model.set.showDot ? model.set.marker : (CursorMark?)null;
+                string want = script != null || !model.set.hidePointer || away || rest ? "own" : (marker?.ToString() ?? "none") + S;
+                if (want != pointer || raise > 2) { if (want == "own") SystemPointer.Restore(); else SystemPointer.Replace(marker, S); pointer = want; }
                 if (raise > 2) raise = 0;
 
-                fade += ((typing || away ? 0 : 1) - fade) * (1 - Math.Exp(-10 * dt));
+                fade += ((away ? 0 : 1) - fade) * (1 - Math.Exp(-10 * dt));
                 double z = S * k * follower.shrink, x0 = follower.pos.x * S - Rig.OriginX * z, y0 = -follower.pos.y * S + Rig.OriginY * z;
                 int left = (int)Math.Floor(x0), bottom = (int)Math.Ceiling(y0), w = (int)Math.Ceiling(Rig.CanvasW * z) + 1, h = (int)Math.Ceiling(Rig.CanvasH * z) + 1;
                 if (fade > 0.01 || script != null)

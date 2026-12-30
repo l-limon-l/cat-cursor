@@ -1,4 +1,4 @@
-// The Mac shader, in HLSL.
+// Cat Cursor pixel shader.
 struct Prim { float4 a, b, sh, up, info; };
 struct U { float4 view, headC, headF, headL, headU, fur, fur2, eye, pupil, outline, lineC, inner, acc, p1, p2, p3; };
 cbuffer C0 : register(b0) { U u; };

@@ -6,7 +6,7 @@ using System.Drawing.Imaging;
 using System.Linq;
 using static M;
 
-/// What the character plays with when it is left alone. The same as Toys.swift on the Mac.
+/// What the character plays with when it is left alone.
 enum Plaything { none, any, yarn, mouse, feather, fish }
 
 struct Spot { public V3 p; public float turn; public bool back; }

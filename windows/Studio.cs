@@ -374,15 +374,42 @@ sealed class Studio : Window
         PlaySlider Level(string t, string bit, double lo, double hi, Func<double> get, Action<double> put) => Slide(t, bit, lo, hi, s => get(), v => { put(v); model.SaveSoon(); });
         void Line() => side.Children.Add(new Border { Height = 1, Background = Toy.B("000000", 0.1), Margin = new Thickness(0, 4, 0, 12) });
         Level(L("cursor.size"), "size", 36, 150, () => c.size, v => c.size = v); Level(L("cursor.opacity"), "opacity", 0.3, 1, () => c.opacity, v => c.opacity = v); Line(); ToyTiles(); Line();
-        Check(L("cursor.hideArrow"), () => c.hidePointer, v => { c.hidePointer = v; dot.IsEnabled = v; model.SaveSoon(); });
-        dot = Check(L("cursor.dot"), () => c.showDot, v => { c.showDot = v; model.SaveSoon(); }); dot.IsEnabled = c.hidePointer;
-        Check(L("cursor.typing"), () => c.hideTyping, v => { c.hideTyping = v; model.SaveSoon(); }); Check(L("cursor.naps"), () => c.naps, v => { c.naps = v; model.SaveSoon(); }); Line();
+        Check(L("cursor.hideArrow"), () => c.hidePointer, v => { c.hidePointer = v; dot.IsEnabled = v; model.SaveSoon(); Fill(); });
+        dot = Check(L("cursor.dot"), () => c.showDot, v => { c.showDot = v; model.SaveSoon(); Fill(); }); dot.IsEnabled = c.hidePointer;
+        MarkerTiles();
+        Check(L("cursor.typing"), () => c.watchTyping, v => { c.watchTyping = v; model.SaveSoon(); }); Check(L("cursor.naps"), () => c.naps, v => { c.naps = v; model.SaveSoon(); }); Line();
         Check(L("cursor.sounds"), () => c.sounds, v => { c.sounds = v; vol.IsEnabled = v; model.SaveSoon(); model.Sound(Act.meow); });
         vol = Level(L("cursor.volume"), "volume", 0.05, 1, () => c.soundVolume, v => { c.soundVolume = v; model.Sound(Act.meow); }); vol.IsEnabled = c.sounds; Line();
         Check(L("cursor.login"), () => model.AtLogin, v => { try { model.AtLogin = v; } catch (Exception e) when (e is UnauthorizedAccessException || e is System.Security.SecurityException) { System.Windows.MessageBox.Show(this, L("cursor.loginRefused", "reason", e.Message), "Cat Cursor"); } Fill(); }); Line();
         Head(L("cursor.reactsTitle"));
         Note(string.Join("\n", new[] { "click", "drag", "scroll", "volume", "gentle", "hard", "opening", "alone" }.Select(k => L("reacts." + k))));
         Note(L("cursor.shortcut", "keys", "Ctrl + Alt + Shift + C"));
+    }
+
+    void MarkerTiles()
+    {
+        var grid = new UniformGrid { Columns = 4 };
+        foreach (CursorMark mark in Enum.GetValues(typeof(CursorMark)))
+        {
+            var label = new TextBlock { Text = L("marker." + mark), FontSize = 10.5, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap };
+            var stack = new StackPanel();
+            stack.Children.Add(new Image { Source = Source(SystemPointer.Picture(mark)), Width = 32, Height = 32 });
+            stack.Children.Add(label);
+            var tile = new Border { CornerRadius = new CornerRadius(10), Padding = new Thickness(2, 3, 2, 5), Child = stack };
+            var button = Bare(tile, () => { model.set.marker = mark; model.SaveSoon(); Fill(); });
+            button.Tag = "tile"; button.Margin = new Thickness(0, 0, 6, 6);
+            AutomationProperties.SetName(button, L("cursor.marker") + " " + label.Text);
+            grid.Children.Add(button);
+            updates.Add(s => {
+                bool on = model.set.marker == mark;
+                tile.Background = Toy.B(on ? Toy.Accent(model) : Toy.Tile(model));
+                label.Foreground = on ? Ink : Dark; label.FontWeight = on ? FontWeights.Bold : FontWeights.Normal;
+                AutomationProperties.SetItemStatus(button, on ? L("state.on") : "");
+                grid.IsEnabled = model.set.hidePointer && model.set.showDot;
+                grid.Opacity = grid.IsEnabled ? 1 : 0.45;
+            });
+        }
+        Row(L("cursor.marker"), grid); grid.Margin = new Thickness(0, 0, -6, 6);
     }
 
     void ToyTiles()

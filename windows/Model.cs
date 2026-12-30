@@ -19,10 +19,13 @@ static class Store
     }
 }
 
+enum CursorMark { dot, ring, cross, paw }
+
 sealed class Settings
 {
+    public CursorMark marker = CursorMark.dot;
     public string selected = "midnight", language = "", look = "yarn", toy = "yarn";       // no language follows the computer
-    public bool enabled = true, hidePointer = true, showDot = true, hideTyping = true, naps = true, sounds = true;
+    public bool enabled = true, hidePointer = true, showDot = true, watchTyping = true, naps = true, sounds = true;
     public double size = 72, opacity = 1, soundVolume = 0.5;
 }
 
@@ -44,6 +47,7 @@ sealed class Model
     {
         var js = new JavaScriptSerializer(); string s = Path.Combine(Store.Folder, "settings.json"), l = Path.Combine(Store.Folder, "styles.json");
         try { if (File.Exists(s)) set = js.Deserialize<Settings>(File.ReadAllText(s)) ?? set; } catch (Exception e) when (e is ArgumentException || e is InvalidOperationException || e is IOException) { }
+        if (!Enum.IsDefined(typeof(CursorMark), set.marker)) set.marker = CursorMark.dot;
         set.size = Math.Max(36, Math.Min(150, set.size)); set.opacity = Math.Max(0.3, Math.Min(1, set.opacity)); set.soundVolume = Math.Max(0.05, Math.Min(1, set.soundVolume));
         Lang.Use(set.language); Red = set.look != "parts";
         try { if (File.Exists(l)) custom.AddRange(js.Deserialize<List<Dictionary<string, object>>>(File.ReadAllText(l)).Select(Style.FromJson)); }

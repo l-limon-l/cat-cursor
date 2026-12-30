@@ -3,7 +3,7 @@
 import json, pathlib, re, sys
 
 here, bad = pathlib.Path(__file__).parent, 0
-base = lambda k: re.sub(r"\.(mac|windows)$", "", k)
+base = lambda k: re.sub(r"\.windows$", "", k)
 slots = lambda s: set(re.findall(r"\{[a-z]+\}", s))
 
 def once(pairs):

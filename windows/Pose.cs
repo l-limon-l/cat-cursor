@@ -2,7 +2,7 @@ using System;
 using System.Runtime.InteropServices;
 using static M;
 
-enum Act { idle, walk, run, sit, loading, sleep, wake, leftPaw, rightPaw, bothPaws, drag, fall, purr, stretch, meow, roll, play }
+enum Act { idle, walk, run, sit, loading, sleep, wake, leftPaw, rightPaw, bothPaws, drag, fall, purr, stretch, meow, roll, play, typing }
 enum EyeMode { open = 0, happy = 1, closed = 2, dizzy = 3 }
 
 static class Acts
@@ -75,7 +75,14 @@ sealed class Animator
     public float phase;             // walk cycle
     public float gait = 1.3f;       // cycles per second, set by the follower
     public bool held;               // button still down: keep the paw on the ground
-    public float rollAngle, rollSpeed = 5, loudness = 0.7f;
+    // Wind up, complete exactly one turn in the air, and plant the paws before another turn.
+    public float rollDuration = 0.56f, rollDirection = 1, loudness = 0.7f;
+    float rollPhase => frac(t / rollDuration);
+    public float rollAngle => rollDirection * 2 * PI * smooth((rollPhase - 0.14f) / 0.72f);
+    public float rollLift => 13 * sin(PI * clamp01((rollPhase - 0.1f) / 0.78f));
+    float keyAge = 1, keySide = 1;
+    public void KeyBeat() { if (keyAge > 0.11f) { keyAge = 0; keySide *= -1; } }
+    public float typingBeat => sin(PI * clamp01(keyAge / 0.25f));
     float blinkAt = 2, twitchAt = 3;
     public Plaything toys = Plaything.yarn, toy = Plaything.yarn;     // what it may play with, and the toy in use
     public float toyTime, toyShow;      // it pops in, and shrinks away when play stops
@@ -93,10 +100,10 @@ sealed class Animator
         else if (a == Act.bothPaws) motion.squash += 2.4f;
         else if (a == Act.stretch || a == Act.wake) motion.squash += 1;
         act = a; t = 0;
-        if (a == Act.roll) rollAngle = 0;
+        if (a == Act.typing) KeyBeat();
         if (a == Act.play) toy = toys.Pick();
     }
-    public void seek(float x) { t = x; toyTime = x; toyShow = act == Act.play ? 1 : 0; time = x; phase = x * gait; rollAngle = x * rollSpeed; pose = target(); motion = default; }
+    public void seek(float x) { t = x; toyTime = x; toyShow = act == Act.play ? 1 : 0; time = x; phase = x * gait; pose = target(); motion = default; }
 
     public void step(float dt)
     {
@@ -107,7 +114,7 @@ sealed class Animator
         if (act == Act.play) toyTime = t;
         toyShow += ((act == Act.play ? 1 : 0) - toyShow) * (1 - (float)Math.Exp(-(act == Act.play ? 9 : 16) * dt));
         phase = frac(phase + gait * dt);
-        if (act == Act.roll) rollAngle += rollSpeed * dt;
+        keyAge += dt;
         if (time > blinkAt + 0.16f) blinkAt = time + (float)random(1.8, 4.5);
         if (time > twitchAt + 0.25f) twitchAt = time + (float)random(2.5, 6);
         float rate = 19;
@@ -181,11 +188,21 @@ sealed class Animator
             p.hl = hl; p.hr = hr;
             p.hip = new V3(-13, 0, 35); p.chest = new V3(15, 0, 24); p.head = new V3(25, 0, 41);
             p.fl = new V3(32, 5, 7); p.fr = new V3(32, -5, 7);
+        break; case Act.typing:
+            sit(ref p);
+            float beat = typingBeat, scan = sin(t * 3.2f);
+            p.head.x += 5 + beat * 2; p.head.z -= 6 + beat * 3;
+            p.headPitch = -0.12f; p.headYaw = scan * 0.23f; p.headRoll = 0.11f * scan + 0.08f * keySide * beat;
+            p.earBack = beat * 0.24f; p.tailSide *= viewSide; p.tailSideCurl *= viewSide;
+            var tap = new V3(10, 0, 12) * beat;
+            if (keySide > 0) p.fl += tap; else p.fr += tap;
         break; case Act.roll:
             p.hip = new V3(-6, 0, 21); p.chest = new V3(6, 0, 23); p.head = new V3(9, 0, 27); p.hipR = 18.5f; p.chestR = 18;
             p.fl = new V3(12, 5, 11); p.fr = new V3(12, -5, 11); p.hl = new V3(3, 7, 7); p.hr = new V3(3, -7, 7);
             p.headPitch = -0.7f; p.earBack = 0.8f; p.tuck = 1; p.tailBase = new V3(-13, 0, -4); p.tailUp = -1.2f; p.tailCurl = 0.62f; p.tailWave = 0;
-            p.rollY = rollAngle;
+            p.rollY = rollAngle; p.lift = rollLift;
+            p.squash = -0.14f * (1 - smooth(rollPhase / 0.14f)) - 0.12f * smooth((rollPhase - 0.84f) / 0.12f);
+            p.head.z += 17 * smooth((rollPhase - 0.79f) / 0.21f);
         break; case Act.fall:
             p.tailUp = 0.5f;
             if (t < 0.8f) {
@@ -240,7 +257,7 @@ sealed class Animator
             p.tailUp -= push * 0.12f; p.tailSide -= bend * 0.8f; p.tailSideCurl -= bend * 0.05f;
             p.headYaw += bend * 0.35f; p.headRoll -= bend * 0.16f; p.head.y += bend * 3; p.hip.y -= bend * 2;
         }
-        if (act == Act.idle || act == Act.sit || act == Act.walk || act == Act.loading || act == Act.play) {
+        if (act == Act.idle || act == Act.sit || act == Act.walk || act == Act.loading || act == Act.play || act == Act.typing) {
             if (time > blinkAt) { p.eyeOpen = 0; }
             if (time > twitchAt) { p.earBack += 0.3f; }
         }

@@ -31,7 +31,7 @@ sealed class Language
             }
         if (name == "" || texts.Count == 0) throw new Problem("language.badEmpty");
     }
-    public static string Base(string k) => k.EndsWith(".mac") ? k.Substring(0, k.Length - 4) : k.EndsWith(".windows") ? k.Substring(0, k.Length - 8) : k;
+    public static string Base(string k) => k.EndsWith(".windows") ? k.Substring(0, k.Length - 8) : k;
     static HashSet<string> Slots(string s) => new HashSet<string>(Regex.Matches(s, @"\{[a-z]+\}").Cast<Match>().Select(m => m.Value));
     public override string ToString() => file == null || author == "" ? name : name + " (" + author + ")";
 }
@@ -81,7 +81,7 @@ static class Lang
     /// The English file, ready to be translated.
     public static string Template() => Shipped("en").Replace("\"language\": \"English\"", "\"language\": \"My language\"").Replace("\"code\": \"en\"", "\"code\": \"\"").Replace("\"author\": \"brocketdesign\"", "\"author\": \"\"");
 
-    /// The text for a key in the chosen language, or in English. "key.windows" wins over "key", for words that differ between Mac and Windows.
+    /// The text for a key in the chosen language, or in English. Keep support for older language packs with a ".windows" override.
     /// After the key come pairs: the name of a {word}, and what to put there.
     public static string L(string key, params string[] fill)
     {

@@ -6,26 +6,14 @@ Your mouse pointer, replaced by a little cat that runs after your mouse. Or a fo
 
 **[Download for Windows](https://github.com/l-limon-l/cat-cursor/releases/latest/download/Cat-Cursor-Windows.zip)** · Windows 10 or 11
 
-**[Build for Mac](#build-it-yourself)** · macOS 14 or later, Apple Silicon and Intel
-
-[Watch the video](https://github.com/brocketdesign/cat-cursor/releases/latest/download/cat-cursor-square.mp4)
-
-## Install on a Mac
-
-1. [Build this version from source](#build-it-yourself) or download the [upstream Mac release](https://github.com/brocketdesign/cat-cursor/releases/latest/download/Cat-Cursor.zip) and drag **Cat Cursor** to your Applications folder. The upstream build has its own features and sounds.
-2. Open it. macOS blocks it the first time, because the app isn't registered with Apple (that needs a paid developer account).
-3. Go to **System Settings > Privacy & Security**, scroll down and click **Open Anyway**. You only do this once.
-
 ## Install on Windows
 
 1. Download the zip, right-click it and choose **Extract All**.
 2. Open **Cat Cursor.exe**. Windows shows a blue warning, because the app isn't signed (that needs a paid certificate). Click **More info > Run anyway**.
 
-There is nothing else to install. The cat's icon sits next to the clock, and Control-Alt-Shift-C turns it on or off. To remove the app, quit it from that icon and delete the file.
+There is nothing else to install. The cat's icon sits next to the clock, and Control-Alt-Shift-C turns it on or off. To remove the app, quit it from that icon and delete the extracted folder.
 
-## Turning it off
-
-The app asks for no permissions and never goes online. On a Mac, to turn the cat off, press Control-Option-Command-C or use its menu bar icon. Quitting brings your normal arrow back.
+The app works offline. Quitting restores your normal pointer.
 
 ## What it does
 
@@ -33,7 +21,11 @@ The app asks for no permissions and never goes online. On a Mac, to turn the cat
 
 Clicks, scrolling, purring and dizzy falls have soft sound effects, and each animal has its own voice. Turn them on or off in the app's icon menu, or set the volume in the **Cursor** tab.
 
-When a full-screen app hides the pointer, the cat runs to the lower right corner of that display and goes to sleep. It also does this after two seconds without pointer activity in full screen. Gameplay stays quiet while the cat sleeps. It comes back when the pointer reappears, you use the visible pointer, or you leave full screen.
+The cat speeds up as it runs after the mouse and slows down as it catches up. Scroll either way to see a complete somersault. A continuous scroll plays one soft swish. In **Cursor**, you can replace the arrow with a dot, ring, cross or paw.
+
+When a game hides the pointer, even in a window, the cat runs to the lower right corner of that display. It also goes there after two seconds without pointer activity in full screen. It naps, stretches, takes a short walk and plays with the selected toy, all silently. It comes back when the hidden pointer reappears or the visible pointer moves. You can turn naps off or select no toy.
+
+The cat stays visible while you type. It follows the insertion point when the editor makes its location available, glances at the line and taps its paws. Otherwise it watches near the mouse. The app uses input activity and caret coordinates without reading your text or keystrokes. Turn off **Watch while I type** to keep the cat by the mouse.
 
 It also has a ball of yarn you can throw around the screen (in the same menu).
 
@@ -46,14 +38,6 @@ Leave the mouse alone for a few seconds and your cat starts to play. Pick its to
 ## 12 characters
 
 ![The built-in characters](docs/characters.png)
-
-## 6 superheroes (Mac only for now)
-
-![Voltpaw, Emberfox, Frostbun, Bouldor, Duskclaw and Novahound](docs/heroes.png)
-
-Move fast or click to see their powers: lightning, fire, ice, earthquakes, shadow smoke and stars. They're at the end of the **Styles** row. You can also give a cape, a hero suit or a power to your own characters.
-
-[Watch them in action](https://www.youtube.com/shorts/15-0VEQwVsY)
 
 ## Your language
 
@@ -73,22 +57,25 @@ The settings come in two designs, red yarn and golden cat parts. Switch between 
 
 ## Build it yourself
 
-`./build.sh` builds the app, zips it and installs it in `~/Applications`. It needs Xcode's command line tools and nothing else.
+On Windows, install the .NET SDK and the .NET Framework 4.8 targeting pack. From the project folder, run the following in PowerShell.
 
-| File | What's in it |
+```powershell
+dotnet build windows -c Release
+& '.\windows\bin\Release\net48\Cat Cursor.exe'
+```
+
+The app stores settings, styles and custom languages under `%APPDATA%\Cat Cursor`. The executable embeds the 11 mono 48 kHz, 16-bit WAV files from `Sounds/`.
+
+| File in `windows/` | Purpose |
 |---|---|
-| `Pose.swift` | The moves |
-| `Rig.swift` | The bones |
-| `Renderer.swift` | The GPU drawing |
-| `Follower.swift` | Reactions to the mouse |
-| `Style.swift` | The built-in characters |
-| `Powers.swift` | The superheroes' powers |
-| `Toys.swift` | The toys, and how they are played with |
-| `Play.swift` | The two designs of the settings, and the Mac menu |
-| `Lang.swift` | Languages, with one file each in `Languages/` |
-
-The Windows version is in `windows/` (C#, no extra packages). `dotnet build windows` makes it on a Windows PC, and GitHub builds and tests every change.
-
-On a Mac, your own styles are saved in `~/Library/Application Support/Cat Cursor/styles.json`. `CATCURSOR_DIR=$(mktemp -d) "build/Cat Cursor.app/Contents/MacOS/CatCursor" --logictest` runs the checks without moving your pointer. Both apps use the mono 48 kHz, 16-bit WAV files in `Sounds/`. `promo/` draws the video and pictures, and `promo/sound.py` makes the promotional soundtrack.
+| `Follower.cs` | Movement, typing and quiet time in the corner |
+| `Overlay.cs` | Input, caret location and the desktop overlay |
+| `Native.cs` | Windows APIs and pointer shapes |
+| `Pose.cs`, `Rig.cs` | Animation and skeleton |
+| `Renderer.cs`, `cat.hlsl` | GPU rendering |
+| `Style.cs`, `Toys.cs` | Characters and toys |
+| `Studio.cs`, `Play.cs` | Settings and controls |
+| `Lang.cs` | Translations from `Languages/` |
+| `SelfTest.cs` | Logic, rendering and input checks |
 
 Inspired by the "Cat cursor" concept by [bitan paul (@bitan_builds)](https://x.com/bitan_builds/status/2136065279038029899). All code and drawings here were made from scratch.

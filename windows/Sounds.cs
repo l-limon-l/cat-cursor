@@ -6,7 +6,7 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Threading;
 
-/// Short sounds for what the cat does. The shared recordings in Sounds/ live inside the .exe.
+/// Short sounds for what the cat does. The recordings in Sounds/ live inside the .exe.
 static class Sounds
 {
     public static readonly string[] Names = new[] { "tap", "tap2", "roll", "purr", "fall" }.Concat(Enum.GetNames(typeof(Animal)).Select(a => "voice-" + a)).ToArray();

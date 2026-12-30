@@ -1,4 +1,6 @@
 using System;
+using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Runtime.InteropServices;
 
 static class Native
@@ -97,35 +99,69 @@ static class Reach
     }
 }
 
-/// Swaps Windows' arrow for a dot (or for nothing). Text, hand and resize pointers carry meaning, so those stay as they are.
+/// Swaps Windows' arrow for a marker (or for nothing). Text, hand and resize pointers carry meaning, so those stay as they are.
 static class SystemPointer
 {
     static readonly uint[] Ids = { 32512, 32650 };      // the arrow, and the arrow with a spinner
     public static readonly IntPtr Arrow = Native.LoadCursor(IntPtr.Zero, (IntPtr)32512), Starting = Native.LoadCursor(IntPtr.Zero, (IntPtr)32650), Wait = Native.LoadCursor(IntPtr.Zero, (IntPtr)32514);
     static readonly object gate = new object(); static bool changed;
 
-    public static void Replace(bool dot, double scale)
+    public static readonly IntPtr Text = Native.LoadCursor(IntPtr.Zero, (IntPtr)32513);
+
+    public static Bitmap Picture(CursorMark mark)
+    {
+        var image = new Bitmap(64, 64);
+        using (var g = Graphics.FromImage(image)) Paint(g, mark, 32, 2.7f);
+        return image;
+    }
+
+    static void Paint(Graphics g, CursorMark mark, float middle, float scale)
+    {
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.TranslateTransform(middle, middle);
+        g.ScaleTransform(scale, scale);
+        using (var shape = new GraphicsPath())
+        using (var border = new Pen(Color.White, 4) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+        using (var ink = new Pen(Color.FromArgb(52, 52, 56), 2) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+        {
+            switch (mark)
+            {
+                case CursorMark.ring: shape.AddEllipse(-6, -6, 12, 12); break;
+                case CursorMark.cross:
+                    shape.AddLine(-8, 0, 8, 0); shape.StartFigure(); shape.AddLine(0, -8, 0, 8);
+                    break;
+                case CursorMark.paw:
+                    shape.AddEllipse(-4.8f, -2, 9.6f, 7.5f);
+                    shape.AddEllipse(-8, -5, 3, 4); shape.AddEllipse(5, -5, 3, 4);
+                    shape.AddEllipse(-4, -8, 3.5f, 4.5f); shape.AddEllipse(0.5f, -8, 3.5f, 4.5f);
+                    break;
+                default: shape.AddEllipse(-3, -3, 6, 6); break;
+            }
+            bool filled = mark == CursorMark.dot || mark == CursorMark.paw;
+            if (filled) border.Width = mark == CursorMark.dot ? 3 : 2.2f;
+            g.DrawPath(border, shape);
+            if (filled) g.FillPath(ink.Brush, shape); else g.DrawPath(ink, shape);
+        }
+    }
+
+    public static void Replace(CursorMark? mark, double scale)
     {
         lock (gate)
         {
-            foreach (var id in Ids) { var c = Make(dot, scale); if (c != IntPtr.Zero && !Native.SetSystemCursor(c, id)) Native.DestroyIcon(c); }    // Windows takes over the cursor it is given
+            foreach (var id in Ids) { var c = Make(mark, scale); if (c != IntPtr.Zero && !Native.SetSystemCursor(c, id)) Native.DestroyIcon(c); }    // Windows takes over the cursor it is given
             changed = true;
         }
     }
     public static void Restore(bool force = false) { lock (gate) { if (!changed && !force) return; Native.SystemParametersInfo(0x57, 0, IntPtr.Zero, 0); changed = false; } }   // reload the user's own set
 
-    static IntPtr Make(bool dot, double scale)
+    static IntPtr Make(CursorMark? mark, double scale)
     {
         int n = Math.Max(32, Native.GetSystemMetrics(13));
         using (var s = new Surface(n, n))
         {
             s.Clear();
-            if (dot) using (var g = System.Drawing.Graphics.FromImage(s.bmp))
-                {
-                    float r = 4.5f * (float)scale, m = n / 2f; g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-                    g.FillEllipse(System.Drawing.Brushes.White, m - r, m - r, 2 * r, 2 * r); float q = r - 1.5f * (float)scale;
-                    using (var b = new System.Drawing.SolidBrush(System.Drawing.Color.FromArgb(64, 64, 64))) g.FillEllipse(b, m - q, m - q, 2 * q, 2 * q);
-                }
+            if (mark.HasValue) using (var g = Graphics.FromImage(s.bmp))
+                Paint(g, mark.Value, n / 2f, Math.Min((float)scale, n / 21f));
             var pixels = new byte[n * n * 4]; Marshal.Copy(s.bits, pixels, 0, pixels.Length);
             int row = (n + 15) / 16 * 2; var mask = new byte[row * n]; for (int i = 0; i < mask.Length; i++) mask[i] = 255;
             var info = new Native.ICONINFO { x = n / 2, y = n / 2, mask = Native.CreateBitmap(n, n, 1, 1, mask), color = Native.CreateBitmap(n, n, 1, 32, pixels) };
