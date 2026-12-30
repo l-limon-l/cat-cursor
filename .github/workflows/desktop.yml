@@ -39,8 +39,13 @@ jobs:
             $p = Start-Process $app -ArgumentList '--fixture' -PassThru
             try {
               if (!$p.WaitForExit(55000)) { throw 'Original app never finished the update handoff' }
-              Start-Sleep 7
-              $running = @(Get-Process 'Cat Cursor' | Where-Object Path -eq $app)
+              for ($i=0; $i -lt 25; $i++) {
+                Start-Sleep 1
+                $running = @(Get-Process 'Cat Cursor' -ErrorAction SilentlyContinue | Where-Object Path -eq $app)
+                if ($running.Count -eq 2 -and !(Get-ChildItem "$target\.CatCursor-*" -Force)) { break }
+              }
+              Get-ChildItem "$target\settings\*.txt" | Get-Content
+              Get-ChildItem $target -Force | Format-Table Name,Length
               $config = Get-Content "$env:CATCURSOR_DIR\settings.json" -Raw | ConvertFrom-Json
               if ((Get-FileHash $app).Hash -ne $expected -or $running.Count -ne 2 -or (Get-ChildItem "$target\.CatCursor-*" -Force)) { Get-ChildItem $target -Force; throw 'Update, rollback or cleanup failed' }
               if (!$config.hideInCaptures -or $config.selected -ne 'marmalade') { throw 'Settings lost' }

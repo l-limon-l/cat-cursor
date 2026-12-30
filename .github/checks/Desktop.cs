@@ -41,6 +41,8 @@ static class DesktopCheck
         using (var tray = new Tray(model, overlay, app))
         {
             form.Show(); form.Activate();
+            Native.SendInput(1, new[] { new Native.MOUSEINPUT { dx = 2, dy = 1, flags = 1 } }, Marshal.SizeOf(typeof(Native.MOUSEINPUT)));
+            Pump(250);
             Cursor.Position = center;
             long arrow = SystemPointer.Fingerprint();
             overlay.Start();
@@ -49,7 +51,7 @@ static class DesktopCheck
                 for (int i = 0; i < 300 && (overlay.LayerHandle == IntPtr.Zero || arrow == SystemPointer.Fingerprint()); i++) Pump(100);
                 Pump(1400);
                 IntPtr layer = overlay.LayerHandle;
-                Require(IsWindowVisible(layer) && SystemPointer.Fingerprint() != arrow, "overlay and custom pointer");
+                Require(IsWindowVisible(layer) && SystemPointer.Fingerprint() != arrow, $"overlay and custom pointer {layer} {overlay.failed}");
                 var area = new Rectangle(center.X - 180, center.Y - 140, 360, 240);
                 Shot(area, "visible").Dispose();
                 model.set.hideInCaptures = true; Pump(800);
@@ -86,6 +88,7 @@ static class DesktopCheck
     {
         try
         {
+            if (!args.Contains("--desktop")) File.AppendAllText(Path.Combine(Store.Folder, "run.txt"), Program.Exe + " " + string.Join(" ", args) + Environment.NewLine);
             if (args.Contains("--desktop")) { TestDesktop(); return 0; }
             if (args.Contains("--updated")) return 20;  // deliberately broken candidate for the rollback test
             if (!args.Contains("--fixture")) return Program.Main(args);

@@ -14,6 +14,12 @@ static class UpdateInstall
     static Process Start(string path, string args) =>
         Process.Start(new ProcessStartInfo(path, args) { UseShellExecute = false, WorkingDirectory = Folder });
 
+    static void Log(Exception e)
+    {
+        try { File.WriteAllText(Path.Combine(Store.Folder, "update-error.txt"), e.ToString()); }
+        catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { }
+    }
+
     static void Delete(string path)
     {
         try { File.Delete(path); }
@@ -89,13 +95,13 @@ static class UpdateInstall
                     if (!next.HasExited) return 4;   // keep the backup, never kill a slow launch
                 }
             }
-            catch (Exception e) when (!(e is OutOfMemoryException)) { Trace.WriteLine(e); }
+            catch (Exception e) when (!(e is OutOfMemoryException)) { Log(e); }
             // If startup failed, restore the prior binary and avoid a restart loop.
             if (replaced) File.Replace(backup, target, null);
             using (Start(target, "--background --update-failed " + id)) { }
             return 1;
         }
-        catch (Exception e) when (!(e is OutOfMemoryException)) { Trace.WriteLine(e); return 2; }
+        catch (Exception e) when (!(e is OutOfMemoryException)) { Log(e); return 2; }
         finally { Delete(temp); }
     }
 
