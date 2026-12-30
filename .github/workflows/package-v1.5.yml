@@ -23,7 +23,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
   mac:
     if: github.repository == 'l-limon-l/cat-cursor'
-    runs-on: macos-latest
+    runs-on: macos-26-intel
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
