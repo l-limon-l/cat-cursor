@@ -28,6 +28,8 @@ sealed class Settings
     public bool enabled = true, hidePointer = true, showDot = true, watchTyping = true, naps = true, sounds = true;
     public bool cornerCapture = true, cornerIdle = false;
     public bool autoUpdates = true, hideInCaptures = false;
+    public bool obsEnabled = false;
+    public string obsKey = "", obsDisplay = "";
     public bool roam = true;
     public double size = 72, opacity = 1, soundVolume = 0.5;
 }

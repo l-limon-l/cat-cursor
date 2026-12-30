@@ -97,6 +97,7 @@ sealed class Tray : NativeWindow, IDisposable
         model = m; overlay = o; app = a; CreateHandle(new CreateParams());
         Native.RegisterHotKey(Handle, 1, 0x4000 | 1 | 2 | 4, 'C');       // Ctrl + Alt + Shift + C
         icon = new NotifyIcon { Text = "Cat Cursor", ContextMenuStrip = Menu };
+        if (model.set.obsEnabled) overlay.Obs.Start(model.set);
         Updates = new Updates(model, () => Menu.Visible || studio != null && studio.WindowState != System.Windows.WindowState.Minimized,
                               Notify, app.Shutdown, check, idle);
         icon.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) OpenStudio(); };
@@ -137,6 +138,7 @@ sealed class Tray : NativeWindow, IDisposable
         items.Add(ui.Item(Lang.L("menu.sounds"), () => { model.set.sounds = !model.set.sounds; model.SaveSoon(); model.Sound(Act.meow); }, model.set.sounds));
         items.Add(new ToolStripSeparator());
         items.Add(ui.Item(Lang.L("menu.customize"), OpenStudio));
+        items.Add(ObsMenu(ui));
         if (model.set.enabled && overlay.Clicks is MenuClicks report)
         {
             var clicks = ui.Item(Lang.L("menu.clicks"));
@@ -162,6 +164,42 @@ sealed class Tray : NativeWindow, IDisposable
         items.Add(updates);
         items.Add(new ToolStripSeparator()); items.Add(ui.Item(Lang.L("menu.quit"), app.Shutdown));
     }
+    ToolStripMenuItem ObsMenu(TrayMenu ui)
+    {
+        var source = overlay.Obs;
+        var menu = ui.Item("OBS Studio");
+        ui.Format((ToolStripDropDownMenu)menu.DropDown);
+        var items = menu.DropDownItems;
+        bool Enable()
+        {
+            if (!source.Start(model.set)) { Notify(Lang.L("obs.error")); return false; }
+            model.set.obsEnabled = true; model.SaveSoon();
+            return true;
+        }
+        items.Add(ui.Item(Lang.L("obs.copy"), () =>
+        {
+            if (!Enable()) return;
+            try { Clipboard.SetText(source.Url); Notify(Lang.L("obs.ready")); }
+            catch (ExternalException) { Notify(Lang.L("obs.clipboard")); }
+        }));
+        items.Add(ui.Item(Lang.L("obs.enabled"), () =>
+        {
+            if (!source.Enabled) { Enable(); return; }
+            source.Dispose(); model.set.obsEnabled = false; model.SaveSoon();
+        }, source.Enabled));
+        items.Add(new ToolStripSeparator());
+        void Choose(string display) { model.set.obsDisplay = display; source.Clear(); model.SaveSoon(); }
+        items.Add(ui.Item(Lang.L("obs.window"), () => Choose(ObsSource.ActiveWindow), model.set.obsDisplay == ObsSource.ActiveWindow));
+        int number = 0;
+        foreach (var monitor in Screen.AllScreens)
+        {
+            var bounds = monitor.Bounds;
+            var id = monitor.Primary ? "" : monitor.DeviceName;
+            string label = Lang.L("obs.display", "number", (++number).ToString()) + $"  ·  {bounds.Width} × {bounds.Height}";
+            items.Add(ui.Item(label, () => Choose(id), model.set.obsDisplay == id));
+        }
+        return menu;
+    }
     public void OpenStudio()
     {
         if (studio == null) { studio = new Studio(model); studio.Closed += (o, e) => studio = null; System.Windows.Forms.Integration.ElementHost.EnableModelessKeyboardInterop(studio); }
@@ -170,7 +208,7 @@ sealed class Tray : NativeWindow, IDisposable
     }
     public void Dispose()
     {
-        Updates.Dispose(); overlay.TrayOpen = false; model.Changed -= Draw;
+        Updates.Dispose(); overlay.Obs.Dispose(); overlay.TrayOpen = false; model.Changed -= Draw;
         Native.UnregisterHotKey(Handle, 1); icon.Visible = false; icon.Dispose(); Menu.Dispose();
         if (handle != IntPtr.Zero) Native.DestroyIcon(handle);
         DestroyHandle();

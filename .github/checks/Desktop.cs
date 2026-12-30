@@ -62,6 +62,7 @@ static class DesktopCheck
                 bool flag = Native.GetWindowDisplayAffinity(layer, out uint affinity);
                 Shot(area, "excluded").Dispose();
                 Require(flag && affinity == 0x11 && IsWindowVisible(layer), "capture exclusion on a live cat");
+                ObsTest(overlay, model, tray, screen, center);
                 model.set.hideInCaptures = false; Pump(700);
                 Require(Native.GetWindowDisplayAffinity(layer, out affinity) && affinity == 0, "capture restored without restarting");
                 PauseTest(overlay, model, center);
@@ -102,6 +103,60 @@ static class DesktopCheck
                 menu.Close();
             }
             finally { overlay.Stop(); }
+        }
+    }
+    static void ObsTest(Overlay overlay, Model model, Tray tray, Rectangle screen, Point center)
+    {
+        var source = overlay.Obs;
+        Require(!source.Enabled && !source.Requested, "OBS is off until requested");
+        tray.Menu.Show(new Point(center.X - 230, center.Y - 155));
+        Pump(300);
+        var obs = tray.Menu.Items.OfType<ToolStripMenuItem>().Single(x => x.Text == "OBS Studio");
+        obs.ShowDropDown(); Pump(300);
+        Shot(Rectangle.Inflate(Rectangle.Union(tray.Menu.Bounds, obs.DropDown.Bounds), 8, 8), "obs-menu").Dispose();
+        obs.DropDownItems[0].PerformClick();
+        tray.Menu.Close(); Pump(450);
+        Require(source.Enabled && source.Url.StartsWith("http://127.0.0.1:") && Clipboard.GetText() == source.Url,
+                "tray starts the local OBS source and copies its URL");
+        using (var http = new System.Net.WebClient { Proxy = null })
+        {
+            var page = http.DownloadString(source.Url);
+            Require(page.Contains("<canvas>") && page.Contains("image/png"), "serves the transparent Browser source");
+            string Read() => http.DownloadString(source.Url + "frame");
+            string sample = Read();
+            for (int i = 0; i < 80 && sample == "null"; i++) { Pump(30); sample = Read(); }
+            var json = new System.Web.Script.Serialization.JavaScriptSerializer();
+            var data = (System.Collections.Generic.Dictionary<string, object>)json.DeserializeObject(sample);
+            var layers = data?["layers"] as object[];
+            Require(data != null && (int)data["width"] == screen.Width && (int)data["height"] == screen.Height &&
+                layers?.Length == 1, "only the pet is exported, at the correct screen size");
+            File.WriteAllText("obs-frame.json", sample);
+            var pet = (System.Collections.Generic.Dictionary<string, object>)layers[0];
+            var bounds = new Rectangle((int)pet["x"], (int)pet["y"], 0, 0);
+            using (var stream = new MemoryStream(Convert.FromBase64String((string)pet["png"])))
+            using (var image = new Bitmap(stream))
+            {
+                bounds.Size = image.Size;
+                int clear = 0, solid = 0;
+                for (int y = 0; y < image.Height; y += 2)
+                for (int x = 0; x < image.Width; x += 2)
+                {
+                    var a = image.GetPixel(x,y).A;
+                    if (a == 0) clear++;
+                    if (a >= 160) solid++;
+                }
+                Require(clear > solid && solid > 50 && bounds.Contains(center) && bounds.Width < screen.Width,
+                        "OBS sees alpha and the live cat, even during desktop capture exclusion");
+                image.Save("obs-pet.png", System.Drawing.Imaging.ImageFormat.Png);
+            }
+            overlay.TrayOpen = true; Pump(400);
+            Require(Read() == "null", "tray clears OBS immediately");
+            overlay.TrayOpen = false; Pump(300);
+            string url = source.Url;
+            source.Dispose();
+            Require(!source.Enabled && source.Start(model.set) && source.Url == url, "the OBS link survives restarts");
+            source.Dispose();
+            model.set.obsEnabled = false;
         }
     }
     static void MenuClicks(Overlay overlay, Model model, Point center)

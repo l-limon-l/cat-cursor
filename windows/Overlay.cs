@@ -10,6 +10,10 @@ class Layer : NativeWindow, IDisposable
 {
     Surface s;
     bool excluded;
+    public bool Visible { get; private set; }
+    public Rectangle Bounds { get; private set; }
+    public byte Alpha { get; private set; }
+    public Bitmap Picture => s?.bmp;
     public Layer(bool clickable, string caption = "Cat Cursor layer") => CreateHandle(new CreateParams { Caption = caption, Style = unchecked((int)0x80000000), ExStyle = 0x80000 | 0x8 | 0x80 | 0x08000000 | (clickable ? 0 : 0x20) });
     public void Exclude(bool hide)
     {
@@ -21,9 +25,10 @@ class Layer : NativeWindow, IDisposable
     {
         var at = new Native.POINT { x = x, y = y }; var zero = new Native.POINT(); var size = new Native.SIZE { w = s.w, h = s.h };
         var b = new Native.BLEND { alpha = (byte)Math.Round(255 * Math.Max(0, Math.Min(1, alpha))), format = 1 };
+        Bounds = new Rectangle(x, y, s.w, s.h); Alpha = b.alpha;
         Native.UpdateLayeredWindow(Handle, IntPtr.Zero, ref at, ref size, s.dc, ref zero, 0, ref b, 2);
     }
-    public void Show(bool on) => Native.ShowWindow(Handle, on ? 8 : 0);
+    public void Show(bool on) { Native.ShowWindow(Handle, on ? 8 : 0); Visible = on; }
     public void Raise() => Native.SetWindowPos(Handle, (IntPtr)(-1), 0, 0, 0, 0, 0x413);        // other always-on-top windows may have covered us
     public void Dispose() { DestroyHandle(); s?.Dispose(); s = null; }
 }
@@ -321,11 +326,12 @@ sealed class Overlay
     public Func<double, MouseSample?> script; public Func<Hearing> hearing = Reach.Now; public Action<double, Surface, Follower> watch; public Action done;
     public Exception failed;
 
+    public readonly ObsSource Obs = new ObsSource();
     public Overlay(Model m) { model = m; }
     public void Start()
     {
         if (thread != null) return;
-        stop = false; thread = new Thread(() => { try { Loop(); } catch (Exception e) { failed = e; SystemPointer.Restore(true); Program.Oops(e); } }) { IsBackground = true, Name = "cat" };
+        stop = false; thread = new Thread(() => { try { Loop(); } catch (Exception e) { failed = e; SystemPointer.Restore(true); Program.Oops(e); } finally { Obs.Clear(); } }) { IsBackground = true, Name = "cat" };
         thread.SetApartmentState(ApartmentState.STA); thread.Start();
     }
     public void Stop() { if (thread == null) return; stop = true; if (Thread.CurrentThread != thread) thread.Join(3000); thread = null; HasYarn = false; SystemPointer.Restore(); }
@@ -357,7 +363,9 @@ sealed class Overlay
             var clock = System.Diagnostics.Stopwatch.StartNew();
             while (!stop)
             {
-                while (Native.PeekMessage(out var msg, IntPtr.Zero, 0, 0, 1))
+                // An 8 kHz mouse can keep posting while we drain the queue.
+                // Leave time to render even during a sustained swipe.
+                for (int n = 0; n < 512 && Native.PeekMessage(out var msg, IntPtr.Zero, 0, 0, 1); n++)
                 {
                     // MSG.pt belongs to the input event. The pointer can already
                     // be over a different menu item by the time this frame draws.
@@ -381,7 +389,7 @@ sealed class Overlay
                         paused = inTray; win.Show(!paused);
                         if (paused)
                         {
-                            trail.Clear(); yarn.Pause(true, at); SystemPointer.Restore(); pointer = "own";
+                            trail.Clear(); yarn.Pause(true, at); Obs.Clear(); SystemPointer.Restore(); pointer = "own";
                             activity.Reset(); textFocus.Cancel(); follower.StopWatching();
                         }
                         else slow = 1;
@@ -405,7 +413,13 @@ sealed class Overlay
                     away = hears == Hearing.elsewhere;
                     desktop = away || script != null || FullScreen.Desktop(window);
                     fullScreen = !desktop && FullScreen.At(window, at);
-                    if (!away) win.Raise();     // the taskbar comes forward whenever it is used
+                    if (!away)
+                    {
+                        // Keep the whole overlay in order after switching apps.
+                        if (trail.Visible) trail.Raise();
+                        if (yarn.Layer?.Visible == true) yarn.Layer.Raise();
+                        win.Raise();
+                    }
                 }
                 // A game may unlock the pointer and accept a click in the same frame.
                 locked = !desktop && Native.GetClipCursor(out var clip) && clip.r - clip.l <= 1 && clip.b - clip.t <= 1;
@@ -489,6 +503,8 @@ sealed class Overlay
                 yarn.Pause(rest || away, at);
                 if (!rest && !away) yarn.Step(dt, at, m.left, S);
                 HasYarn = yarn.Present;
+                if (away) Obs.Clear();
+                else if (Obs.Requested) Obs.Capture(model.set.obsDisplay, window, trail, yarn.Layer, win);
 
                 // Napping costs next to nothing: drop the frame rate when little is happening.
                 bool quiet = follower.idle > 1.5 && M.hypot(follower.pos.x - was.x, follower.pos.y - was.y) < 0.05 && !yarn.Moving && follower.anim.act != Act.play && !follower.Watching;
@@ -513,6 +529,7 @@ sealed class Yarn
     Ball win; double x, y, vx, vy, spin, lx, ly, S = 1; bool grabbed, gone, red, paused;
     const double R = 17;
     public bool Present => win != null;
+    public Layer Layer => win;
     public bool Moving => win != null && (grabbed || M.hypot(vx, vy) > 3);
     bool excluded;
     public void Exclude(bool hide) { excluded = hide; win?.Exclude(hide); }

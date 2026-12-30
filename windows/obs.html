@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Cat Cursor</title>
+<style>html,body,canvas{margin:0;width:100%;height:100%;overflow:hidden;background:transparent;pointer-events:none}canvas{display:block}</style>
+<canvas></canvas>
+<script>
+'use strict';
+const canvas = document.querySelector('canvas'), g = canvas.getContext('2d');
+let last = '';
+function clear() {
+  g.clearRect(0, 0, canvas.width, canvas.height);
+  last = '';
+}
+async function next() {
+  const abort = new AbortController();
+  const timeout = setTimeout(() => abort.abort(), 900);
+  let retry = false;
+  try {
+    const response = await fetch('frame?after=' + last, {cache:'no-store', signal:abort.signal});
+    if (!response.ok) throw new Error();
+    if (response.status !== 204) {
+      const frame = await response.json();
+      if (!frame) clear();
+      else {
+        const layers = await Promise.all(frame.layers.map(async data => {
+          const image = new Image();
+          image.src = 'data:image/png;base64,' + data.png;
+          await image.decode();
+          return {image, data};
+        }));
+        if (canvas.width !== innerWidth || canvas.height !== innerHeight) {
+          canvas.width = innerWidth;
+          canvas.height = innerHeight;
+        }
+        clear();
+        g.save();
+        g.scale(canvas.width / frame.width, canvas.height / frame.height);
+        for (const {image, data} of layers) {
+          g.globalAlpha = data.alpha / 255;
+          g.drawImage(image, data.x, data.y);
+        }
+        g.restore();
+        last = frame.id;
+      }
+    }
+  } catch {
+    clear();
+    retry = true;
+  } finally {
+    clearTimeout(timeout);
+    if (retry) setTimeout(next, 800);
+    else requestAnimationFrame(next);
+  }
+}
+next();
+</script>
+</html>

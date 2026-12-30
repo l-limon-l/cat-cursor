@@ -110,6 +110,29 @@ static class SelfTest
             }
             Check("faces the chase path at " + fps + " fps", worstAngle < 0.12, $"{worstAngle * 180 / Math.PI:0.0} degrees");
 
+            foreach (int span in new[] { 1920, 2560, 3840 })
+            {
+                var runner = Fresh();
+                double arrival = 0;
+                bool ran = false;
+                for (int i = 1; i <= fps * 2; i++)
+                {
+                    runner.step(dt, At(500 + span, 500 + span * 0.45));
+                    ran |= runner.anim.act == Act.run;
+                    if (runner.gap < 55) { arrival = i * dt; break; }
+                }
+                Check($"smooth catch-up across {span} at {fps} fps", ran && arrival >= .3 && arrival < .95,
+                      $"{arrival:0.000}s");
+            }
+            var turns = Fresh();
+            bool shook = false;
+            for (int i = 0; i < fps * 2; i++)
+            {
+                turns.step(dt, At((i * 6 / fps) % 2 == 0 ? 2400 : 100, 500));
+                shook |= turns.anim.act == Act.purr || turns.anim.act == Act.fall;
+            }
+            Check($"long swipes do not interrupt the run at {fps} fps", !shook);
+
             foreach (double v in new[] { 65.0, 310 })
             {
                 f = Fresh(); double slip = 0; int planted = 0;

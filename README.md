@@ -48,6 +48,20 @@ The Windows desktop and taskbar never trigger a trip to the corner. Turn both op
 
 **Cursor → Hide in screenshots** is optional. It excludes the cat, trails and yarn from compatible screenshots and recordings on Windows 10 version 2004 or newer. Capture software that ignores the Windows setting can still record them.
 
+### OBS Studio and Game Capture
+
+OBS Game Capture normally sees only the game. Add the pet as a transparent layer once per scene.
+
+1. Start Cat Cursor. Right-click its tray icon and choose **OBS Studio → Copy browser source URL**. This also turns on **Send to OBS**.
+2. In OBS, add a **Browser** source above **Game Capture** and paste the link into **URL**. Leave **Local file** off.
+3. Set the width and height to the game resolution, such as 2560 × 1440. Match the position and size of both sources in the scene. For smoother motion you can set the browser frame rate to 60.
+
+The default is the primary monitor. Choose a different display in **OBS Studio** for a game on another monitor, or **Active window** to align the cat with the client area of a windowed game. Active window follows focus when you switch apps. The source is independent of the game and can stay visible when you switch windows. If OBS starts before the cat, refresh the Browser source after starting the cat.
+
+Only the pet, trails and ball of yarn are drawn. The local link stays the same across restarts. Keep it private. **Send to OBS** is off by default and works independently of **Hide in screenshots**. Turn off **Send to OBS** to stop the source. The Windows overlay also stays above ordinary windows, but exclusive full-screen games can prevent desktop windows from being shown. Use borderless mode to see the cat locally in those games.
+
+### Typing
+
 The cat taps its paws when Windows identifies a focused, editable text field. For short edits it stays seated and turns its head. As you keep typing, it walks along the line and sits down when you pause. If a field exposes no caret position, it watches above the pointer. The app checks focus, editability and caret coordinates without reading text or key codes. Turn off **Watch while I type** to keep the cat by the mouse.
 
 It also has a ball of yarn you can throw around the screen (in the same menu).

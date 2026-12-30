@@ -170,7 +170,8 @@ sealed class Follower
         {
             if (dx * dirX < 0)
             {
-                if (Math.Abs(runX) > 14 && clock - runStart < 0.6) reversals.Add((clock, Math.Abs(runX) / Math.Max(0.01, clock - runStart)));
+                if (Math.Abs(runX) > 450) reversals.Clear(); // crossing the display is not a shake
+                else if (Math.Abs(runX) > 14 && clock - runStart < 0.6) reversals.Add((clock, Math.Abs(runX) / Math.Max(0.01, clock - runStart)));
                 runX = 0; runStart = clock;
             }
             if (runX == 0) runStart = clock - dt;
@@ -230,12 +231,28 @@ sealed class Follower
         // if a game has just recentered a rapidly moving pointer.
         double remaining = err * pullIn, accel = arriving ? 590 : m.left ? 15000 : 6200;
         double top = arriving ? Math.Max(280, Math.Min(420, 485 * k)) : m.left ? 1900 : 1160;
+        if (!direct && !locked)
+        {
+            // Catch long swipes in roughly the same time on a laptop and on
+            // a 4K display. The extra speed fades before the final approach.
+            accel = Math.Max(accel, Math.Min(accel + speedLimit * 40, Math.Min(105000, remaining * 52)));
+            top = Math.Max(top, Math.Min(13500, remaining * 7));
+        }
         double cruise = Math.Min(top, Math.Sqrt(2 * accel * remaining));
         if (chasing && !locked && err > 0)
         {
             // Brake through a reversal. Full speed sideways looks like sliding.
             double alignment = (ex * g.x + ey * g.y) / (err * hypot(g.x, g.y));
             cruise *= 0.09 + 0.91 * smooth((float)(alignment / 0.85));
+            if (!direct && !strike && !dragging && alignment > 0.45)
+            {
+                // Steer into the turn with the body instead of sliding on the
+                // line to the new target while the head is still catching up.
+                double facing = Math.Atan2(g.y, g.x);
+                double delta = wrapAngle((float)(Math.Atan2(ey, ex) - facing));
+                double course = facing + Math.Max(-0.08, Math.Min(0.08, delta));
+                ex = Math.Cos(course) * err; ey = Math.Sin(course) * err;
+            }
         }
         if (alongLine)
         {
