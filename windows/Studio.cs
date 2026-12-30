@@ -411,7 +411,7 @@ sealed class Studio : Window
         Level(L("cursor.size"), "size", 36, 150, () => c.size, v => c.size = v); Level(L("cursor.opacity"), "opacity", 0.3, 1, () => c.opacity, v => c.opacity = v); Line(); ToyTiles(); Line();
         Check(L("cursor.hideArrow"), () => c.hidePointer, v => { c.hidePointer = v; dot.IsEnabled = v; model.SaveSoon(); Fill(); });
         dot = Check(L("cursor.dot"), () => c.showDot, v => { c.showDot = v; model.SaveSoon(); Fill(); }); dot.IsEnabled = c.hidePointer;
-        Choices<CursorMark>("cursor.marker", "marker.", mark => new Image { Source = Source(SystemPointer.Picture(mark)), Width = 32, Height = 32 },
+        Choices<CursorMark>("cursor.marker", "marker.", mark => new Image { Source = Source(CursorArt.Picture(mark)), Width = 32, Height = 32 },
             x => model.set.marker, mark => { model.set.marker = mark; model.SaveSoon(); Fill(); },
             () => model.set.hidePointer && model.set.showDot);
         Check(L("cursor.typing"), () => c.watchTyping, v => { c.watchTyping = v; model.SaveSoon(); }); Check(L("cursor.naps"), () => c.naps, v => { c.naps = v; model.SaveSoon(); }); Line();

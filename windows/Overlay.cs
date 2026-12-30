@@ -485,7 +485,11 @@ sealed class Overlay
                 // Windows can reload its pointers when the theme changes.
                 CursorMark? marker = model.set.showDot ? model.set.marker : (CursorMark?)null;
                 string want = script != null || !model.set.hidePointer || away || rest ? "own" : (marker?.ToString() ?? "none") + S;
-                if (want != pointer || raise > 2) { if (want == "own") SystemPointer.Restore(); else SystemPointer.Replace(marker, S); pointer = want; }
+                if (want != pointer || raise > 2 && SystemPointer.NeedsRefresh)
+                {
+                    if (want == "own") SystemPointer.Restore(); else SystemPointer.Replace(marker, S);
+                    pointer = want;
+                }
                 if (raise > 2) raise = 0;
 
                 fade += ((away ? 0 : 1) - fade) * (1 - Math.Exp(-10 * dt));

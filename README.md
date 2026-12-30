@@ -29,9 +29,11 @@ The app checks the latest stable [GitHub release](https://github.com/l-limon-l/c
 
 Clicks, scrolling, purring and dizzy falls have soft sound effects, and each animal has its own voice. Turn them on or off in the app's icon menu, or set the volume in the **Cursor** tab.
 
-The cat leaves room around the pointer. It reaches for the spot where you pressed the left, right or middle button, even if you move the mouse while it catches up. Its steps follow the distance it travels. It stays inside the edges of the desktop and can cross between adjacent monitors. Scroll either way to see a complete somersault. A continuous scroll plays one soft swish. In **Cursor**, you can replace the arrow with a dot, ring, cross or paw.
+The cat leaves room around the pointer. It reaches for the spot where you pressed the left, right or middle button, even if you move the mouse while it catches up. It keeps following if you hold a button and move away. Its steps follow the distance it travels. It stays inside the edges of the desktop and can cross between adjacent monitors. Scroll either way to see a complete somersault. A continuous scroll plays one soft swish.
 
-After seven seconds of quiet, the cat can scoot a short distance on its bottom and look back. Move the mouse to call it back. Disable **Cursor → Wander near an idle pointer** to keep it beside you.
+In **Cursor**, choose a dot, ring, cross or paw. **Dot** has 12 shapes for standard Windows pointers. Look for a blue ring over links, an I-beam over text, arrows for moving and resizing, a clock when busy and a red slash for blocked actions. The centre always marks the click point. Apps that provide their own cursors can still show them.
+
+After a few seconds of quiet, the cat can roll onto its back and bat the air, wash its face, knead or wiggle and pounce. Try each move under the preview in **Customize**. These moves also appear in the game corner. After seven seconds, the cat can scoot a short distance on its bottom and look back. Move the mouse to call it back. Disable **Cursor → Wander near an idle pointer** to keep it beside you.
 
 When a menu closes and the app immediately hides or locks the pointer, the cat gets a moment to finish its tap on the menu button. Clicks during play leave the cat in its corner. If Windows skips a mouse notification, the cat can still react when it sees the button go down.
 

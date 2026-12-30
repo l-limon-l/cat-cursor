@@ -812,7 +812,9 @@ static class SelfTest
         foreach (var a in new[] { Act.run, Act.leftPaw, Act.roll, Act.meow, Act.fall }) Check("shows " + a, seen.Contains(a));
 
         // Real input, sent through Windows itself
-        long arrow = SystemPointer.Fingerprint(); seen.Clear(); o = new Overlay(model);
+        var roles = (PointerRole[])Enum.GetValues(typeof(PointerRole));
+        var original = roles.ToDictionary(role => role, role => SystemPointer.Fingerprint(role));
+        long arrow = original[PointerRole.Arrow]; seen.Clear(); o = new Overlay(model);
         var typing = new List<Act>();
         o.watch = (t, s, f) => { lock (seen) { seen.Add(f.anim.act); if (f.Watching) typing.Add(f.anim.act); } };
         void Send(int x, int y, int data, int flags) => Native.SendInput(1, new[] { new Native.MOUSEINPUT { dx = x, dy = y, data = data, flags = flags } }, System.Runtime.InteropServices.Marshal.SizeOf(typeof(Native.MOUSEINPUT)));
@@ -822,6 +824,10 @@ static class SelfTest
         var cursor = new Native.CURSORINFO { size = System.Runtime.InteropServices.Marshal.SizeOf(typeof(Native.CURSORINFO)) };
         Check("the mouse has a visible system pointer", Native.GetCursorInfo(ref cursor) && !FullScreen.Hidden(cursor), cursor.flags);
         o.Start(); Thread.Sleep(1500); long dot = SystemPointer.Fingerprint(); Check("the arrow turns into a dot", dot != arrow);
+        Check("all dot states have distinct live Windows shapes",
+              roles.Select(role => SystemPointer.Fingerprint(role)).Distinct().Count() == roles.Length &&
+              roles.All(role => SystemPointer.Fingerprint(role) != original[role]));
+        Check("no need to reapply an unchanged theme", !SystemPointer.NeedsRefresh);
         bool Saw(Act a) { lock (seen) return seen.Contains(a); }
         for (int i = 0; i < 40; i++) { Move(0.3 + i * 0.01, 0.5); Thread.Sleep(15); } Thread.Sleep(900); Native.GetCursorPos(out var at); Check("simulated mouse moves the pointer", Math.Abs(at.x - 0.69 * area.Width) < 5, at.x); Check("follows the real pointer", Saw(Act.run) || Saw(Act.walk)); double S = Native.Scale(at);
         Check("stands at the real pointer", M.hypot(o.follower.pos.x - at.x / S, o.follower.pos.y + at.y / S) < 45, $"{o.follower.pos.x:0},{o.follower.pos.y:0} pointer {at.x},{at.y}"); Shot(Path.Combine(dir, "live.png"));
@@ -869,6 +875,8 @@ static class SelfTest
         {
             model.set.marker = marker;
             Check("switches the live marker to " + marker, Soon(() => { var id = SystemPointer.Fingerprint(); return id != arrow && shapes.Add(id); }));
+            Check("specialized pointers return with " + marker, roles.Where(role => role != PointerRole.Arrow && role != PointerRole.Starting)
+                .All(role => SystemPointer.Fingerprint(role) == original[role]));
         }
         model.set.marker = CursorMark.dot;
         o.hearing = () => Hearing.administrator; Thread.Sleep(350); Check("the dot is back in an administrator program", Soon(() => SystemPointer.Fingerprint() == dot));
@@ -876,6 +884,7 @@ static class SelfTest
         o.hearing = () => Hearing.elsewhere; Check("the permission screen gets the normal arrow", Soon(() => SystemPointer.Fingerprint() == arrow));
         o.hearing = () => Hearing.all; Check("and the dot returns after it", Soon(() => SystemPointer.Fingerprint() == dot));
         o.Stop(); Check("gives the arrow back", SystemPointer.Fingerprint() == arrow); Check("no errors", o.failed == null, o.failed);
+        Check("restores all cursor roles on exit", roles.All(role => SystemPointer.Fingerprint(role) == original[role]));
         if (ok) MotionFrames(dir);
         File.WriteAllText(Path.Combine(dir, "screen.txt"), log.ToString()); return ok;
     }
