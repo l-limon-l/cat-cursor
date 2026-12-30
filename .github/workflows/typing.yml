@@ -1,0 +1,76 @@
+name: Browser typing
+on:
+  push:
+    branches: [windows, main]
+    paths: ['windows/TextFocus.cs', 'windows/Overlay.cs', '.github/workflows/typing.yml']
+permissions:
+  contents: read
+jobs:
+  chrome:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: dotnet build windows -c Release -o out -nologo -v q
+      - name: Try a button, an input, a read-only field and an editable chat box
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Add-Type -AssemblyName System.Windows.Forms,System.Drawing
+          Add-Type @'
+          using System;
+          using System.Runtime.InteropServices;
+          public class DesktopProbe {
+              [StructLayout(LayoutKind.Sequential)] public struct Rect { public int left, top, right, bottom; }
+              [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string name);
+              [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+              [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out Rect r);
+          }
+          '@
+          @'
+          <!doctype html><title>Cat test</title>
+          <style>body{margin:50px} body>*{display:block;margin:12px;width:240px;border:1px solid gray}</style>
+          <button autofocus id="button">Test</button>
+          <input id="input">
+          <input readonly id="readonly">
+          <div contenteditable="true" id="chat" role="textbox">Chat</div>
+          <script>
+          addEventListener('keydown', e => { if (e.key === 'a') document.title = 'Cat test ' + e.target.id })
+          </script>
+          '@ | Set-Content test.html -Encoding UTF8
+          $url = ([uri](Resolve-Path test.html).Path).AbsoluteUri
+          $env:CATCURSOR_DIR = "$pwd\settings"
+          $app = Start-Process 'out/Cat Cursor.exe' -ArgumentList '--background' -PassThru
+          $browser = Start-Process 'chrome.exe' -ArgumentList "--user-data-dir=$env:RUNNER_TEMP\chrome-test --no-first-run --no-default-browser-check --start-maximized --app=$url" -PassThru
+          try {
+            Start-Sleep -Seconds 8
+            $window = Get-Process chrome | Where-Object MainWindowTitle -like 'Cat test*' | Select-Object -First 1
+            if (!$window -or $window.MainWindowHandle -ne [DesktopProbe]::GetForegroundWindow()) { throw 'Browser fixture did not receive focus' }
+            [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point(700, 520)
+            Start-Sleep -Seconds 2
+            $layer = [DesktopProbe]::FindWindow($null,'Cat Cursor layer')
+            $errors = 0
+            foreach ($name in 'button','input','readonly','chat') {
+              if ($name -ne 'button') { [System.Windows.Forms.SendKeys]::SendWait('{TAB}'); Start-Sleep -Milliseconds 350 }
+              1..9 | ForEach-Object {
+                if ($window.MainWindowHandle -ne [DesktopProbe]::GetForegroundWindow()) { throw 'Browser lost focus' }
+                [System.Windows.Forms.SendKeys]::SendWait('a')
+                Start-Sleep -Milliseconds 125
+              }
+              Start-Sleep -Milliseconds 500
+              $window.Refresh()
+              if ($window.MainWindowTitle -notlike "Cat test $name*") { throw "Wrong target, expected $name, got $($window.MainWindowTitle)" }
+              $r = New-Object DesktopProbe+Rect
+              if (![DesktopProbe]::GetWindowRect($layer, [ref]$r)) { throw 'Missing cat layer' }
+              $x = ($r.left+$r.right)/2
+              $y = $r.bottom-($r.bottom-$r.top)*58/220
+              $mouse = [System.Windows.Forms.Cursor]::Position
+              $watching = [Math]::Abs($x-$mouse.X) -gt 32 -or [Math]::Abs($y-$mouse.Y) -gt 27
+              "Field $name, cat ($x,$y), pointer $mouse, watching $watching"
+              if ($watching -ne ($name -in 'input','chat')) { $errors++ }
+              Start-Sleep -Seconds 2
+            }
+            if ($errors) { throw "$errors unexpected typing reactions" }
+          } finally {
+            foreach ($p in $browser,$app) { if (!$p.HasExited) { $p.Kill() } }
+          }
