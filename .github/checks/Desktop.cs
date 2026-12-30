@@ -12,6 +12,7 @@ static class DesktopCheck
 {
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
     [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr window, out Native.RECT rect);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr FindWindow(string cls, string caption);
     static void Require(bool ok, string label)
     {
         File.AppendAllText("checks.txt", (ok ? "PASS " : "FAIL ") + label + Environment.NewLine);
@@ -60,6 +61,7 @@ static class DesktopCheck
                 Require(flag && affinity == 0x11 && IsWindowVisible(layer), "capture exclusion on a live cat");
                 model.set.hideInCaptures = false; Pump(700);
                 Require(Native.GetWindowDisplayAffinity(layer, out affinity) && affinity == 0, "capture restored without restarting");
+                PauseTest(overlay, model, center);
                 var menu = tray.Menu;
                 for (int i = 0; i < 2; i++)
                 {
@@ -82,6 +84,46 @@ static class DesktopCheck
             }
             finally { overlay.Stop(); }
         }
+    }
+    static void PauseTest(Overlay overlay, Model model, Point center)
+    {
+        var goal = new Point(center.X - 90, center.Y - 40);
+        model.Select("voltpaw");
+        var hit = new ManualResetEventSlim();
+        double error = double.PositiveInfinity;
+        overlay.watch = (t, bitmap, cat) =>
+        {
+            if (!cat.Contact.HasValue || hit.IsSet) return;
+            var paw = Still.Frame(cat.anim, model.Current).paw;
+            var scale = Native.Scale(new Native.POINT { x = goal.X, y = goal.Y });
+            double x = (cat.pos.x + cat.size * cat.shrink * (paw.x - Rig.OriginX)) * scale;
+            double y = -(cat.pos.y + cat.size * cat.shrink * (paw.y - Rig.OriginY)) * scale;
+            error = M.hypot(x - goal.X, y - goal.Y);
+            hit.Set();
+        };
+        Cursor.Hide();
+        try
+        {
+            Cursor.Clip = new Rectangle(center, new Size(1, 1));
+            Pump(4400); Shot(new Rectangle(center.X*2 - 300, center.Y*2 - 180, 300, 180), "corner").Dispose();
+        }
+        finally { Cursor.Clip = Rectangle.Empty; Cursor.Show(); }
+        Cursor.Position = goal;
+        var input = new[] { new Native.MOUSEINPUT { flags = 2 }, new Native.MOUSEINPUT { flags = 4 },
+                            new Native.MOUSEINPUT { flags = 1, dx = 80 } };
+        Native.SendInput((uint)input.Length, input, Marshal.SizeOf(typeof(Native.MOUSEINPUT)));
+        Pump(420);
+        var trail = FindWindow(null, "Cat Cursor trail");
+        Shot(new Rectangle(center.X - 180, center.Y - 140, 590, 410), "return").Dispose();
+        Require(IsWindowVisible(trail), "trail visible during return");
+        for (int i = 0; i < 240 && !hit.IsSet; i++) Pump(15);
+        Shot(new Rectangle(goal.X - 160, goal.Y - 110, 360, 220), "tap").Dispose();
+        Require(hit.IsSet && error < 1, $"pause click lands on original button, error {error:0.000}px");
+        overlay.watch = null;
+        model.set.hideInCaptures = true; Pump(500);
+        Require(Native.GetWindowDisplayAffinity(trail, out var mask) && mask == 0x11, "powers follow capture setting");
+        model.set.hideInCaptures = false; model.Select("midnight"); Cursor.Position = center; Pump(600);
+        Require(!IsWindowVisible(trail), "trail disappears when switched off");
     }
     [STAThread]
     static int Main(string[] args)

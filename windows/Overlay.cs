@@ -9,7 +9,13 @@ using System.Windows.Forms;
 class Layer : NativeWindow, IDisposable
 {
     Surface s;
-    public Layer(bool clickable) => CreateHandle(new CreateParams { Caption = "Cat Cursor layer", Style = unchecked((int)0x80000000), ExStyle = 0x80000 | 0x8 | 0x80 | 0x08000000 | (clickable ? 0 : 0x20) });
+    bool excluded;
+    public Layer(bool clickable, string caption = "Cat Cursor layer") => CreateHandle(new CreateParams { Caption = caption, Style = unchecked((int)0x80000000), ExStyle = 0x80000 | 0x8 | 0x80 | 0x08000000 | (clickable ? 0 : 0x20) });
+    public void Exclude(bool hide)
+    {
+        // WDA_EXCLUDEFROMCAPTURE. Older Windows versions would draw a black box.
+        if (hide != excluded && Native.SetWindowDisplayAffinity(Handle, hide ? 0x11u : 0u)) excluded = hide;
+    }
     public Surface Canvas(int w, int h) { if (s == null || s.w != w || s.h != h) { s?.Dispose(); s = new Surface(w, h); } return s; }
     public void Present(int x, int y, double alpha)
     {
@@ -22,10 +28,43 @@ class Layer : NativeWindow, IDisposable
     public void Dispose() { DestroyHandle(); s?.Dispose(); s = null; }
 }
 
+/// A click-through layer behind the cat. Allocate a bitmap only while effects are visible.
+sealed class TrailLayer : Layer
+{
+    readonly Powers effects = new Powers();
+    bool showing;
+    public TrailLayer() : base(false, "Cat Cursor trail") { }
+    public void Clear()
+    {
+        effects.Clear();
+        if (showing) { Show(false); showing = false; }
+    }
+    public void Step(double dt, Style style, Follower cat, Layer front, P2 feet, double z, double dpi, double alpha)
+    {
+        P2? hit = cat.Contact is P2 at ? new P2(at.x * dpi, -at.y * dpi) : (P2?)null;
+        effects.Step(dt, style, cat.anim.act, feet, z, hit);
+        if (effects.Count == 0)
+        {
+            if (showing) { Show(false); showing = false; }
+            return;
+        }
+        var r = effects.Bounds();
+        var layer = Canvas(r.Width, r.Height); layer.Clear();
+        using (var g = Graphics.FromImage(layer.bmp))
+        {
+            g.TranslateTransform(-r.X, -r.Y);
+            effects.Draw(g);
+        }
+        Present(r.X, r.Y, alpha);
+        if (!showing) { Show(true); front.Raise(); showing = true; }
+    }
+}
+
 /// Hears clicks and scrolling anywhere on the screen. It never registers for the keyboard.
 sealed class Ears : NativeWindow, IDisposable
 {
     public int left, right, other, events; public double scroll;
+    public Native.POINT point, leftAt, rightAt, otherAt;
     readonly byte[] buf = new byte[128];
     public Ears()
     {
@@ -40,7 +79,9 @@ sealed class Ears : NativeWindow, IDisposable
             if (Native.GetRawInputData(m.LParam, 0x10000003, buf, ref n, head) > 0 && BitConverter.ToInt32(buf, 0) == 0)
             {
                 events++; int f = BitConverter.ToUInt16(buf, head + 4); short d = BitConverter.ToInt16(buf, head + 6);
-                if ((f & 1) != 0) left++; if ((f & 4) != 0) right++; if ((f & 0x10) != 0) other++;
+                if ((f & 1) != 0) { left++; leftAt = point; }
+                if ((f & 4) != 0) { right++; rightAt = point; }
+                if ((f & 0x10) != 0) { other++; otherAt = point; }
                 if ((f & 0xC00) != 0) scroll += d / 120.0 * 6;
             }
         }
@@ -152,16 +193,15 @@ sealed class Overlay
     void Loop()
     {
         Native.timeBeginPeriod(1);
-        using (var win = new Layer(false)) using (var ears = new Ears())
+        using (var trail = new TrailLayer()) using (var win = new Layer(false)) using (var ears = new Ears())
         {
             yarn = new Yarn(); follower = new Follower();
             LayerHandle = win.Handle;
-            bool paused = false, excluded = false;
+            bool paused = false;
             void ApplyCaptureSetting()
             {
                 bool hide = model.set.hideInCaptures && Native.CanExcludeFromCapture;
-                // WDA_EXCLUDEFROMCAPTURE. Older Windows versions would draw a black box.
-                if (hide != excluded && Native.SetWindowDisplayAffinity(win.Handle, hide ? 0x11u : 0u)) excluded = hide;
+                win.Exclude(hide); trail.Exclude(hide); yarn.Exclude(hide);
             }
             ApplyCaptureSetting();
             Native.GetCursorPos(out var at); double S = Native.Scale(at), before = 0, slow = 1, raise = 0, fade = 1, scripted = 0;
@@ -175,7 +215,13 @@ sealed class Overlay
             var clock = System.Diagnostics.Stopwatch.StartNew();
             while (!stop)
             {
-                while (Native.PeekMessage(out var msg, IntPtr.Zero, 0, 0, 1)) { Native.TranslateMessage(ref msg); Native.DispatchMessage(ref msg); }
+                while (Native.PeekMessage(out var msg, IntPtr.Zero, 0, 0, 1))
+                {
+                    // MSG.pt belongs to the input event. The pointer can already
+                    // be over a different menu item by the time this frame draws.
+                    if (msg.hwnd == ears.Handle && msg.message == 0xFF) ears.point = msg.p;
+                    Native.TranslateMessage(ref msg); Native.DispatchMessage(ref msg);
+                }
                 while (todo.TryDequeue(out var job)) job();
                 double now = clock.Elapsed.TotalSeconds, dt = Math.Max(0.001, Math.Min(0.05, now - before)); before = now; slow += dt; raise += dt;
                 if (Native.GetCursorPos(out var spot)) at = spot;       // refused on the permission screen: stay where we were
@@ -192,7 +238,7 @@ sealed class Overlay
                         paused = inTray; win.Show(!paused);
                         if (paused)
                         {
-                            yarn.Pause(true, at); SystemPointer.Restore(); pointer = "own";
+                            trail.Clear(); yarn.Pause(true, at); SystemPointer.Restore(); pointer = "own";
                             activity.Reset(); textFocus.Cancel(); follower.StopWatching();
                         }
                         else slow = 1;
@@ -216,9 +262,10 @@ sealed class Overlay
                     away = hears == Hearing.elsewhere;
                     desktop = away || script != null || FullScreen.Desktop(window);
                     fullScreen = !desktop && model.set.cornerIdle && FullScreen.At(window, at);
-                    locked = !desktop && Native.GetClipCursor(out var clip) && clip.r - clip.l <= 1 && clip.b - clip.t <= 1;
                     if (!away) win.Raise();     // the taskbar comes forward whenever it is used
                 }
+                // A game may unlock the pointer and accept a click in the same frame.
+                locked = !desktop && Native.GetClipCursor(out var clip) && clip.r - clip.l <= 1 && clip.b - clip.t <= 1;
                 // Something was typed if Windows saw input and the mouse did nothing. No key is ever read.
                 // Windows hides clicks in administrator programs from us, so there the guess would be wrong.
                 bool mouseInput = ears.events != 0;
@@ -228,11 +275,19 @@ sealed class Overlay
                 else
                 {
                     m = new MouseSample { p = new P2(at.x / S, -at.y / S), left = Down(swapped ? 2 : 1), right = Down(swapped ? 1 : 2), other = Down(4), leftClicks = swapped ? ears.right : ears.left, rightClicks = swapped ? ears.left : ears.right, otherClicks = ears.other, scroll = ears.scroll, volume = said, busy = busy, small = menu, typed = typed };
+                    if (m.leftClicks + m.rightClicks + m.otherClicks > 0)
+                    {
+                        var press = m.leftClicks > 0 ? (swapped ? ears.rightAt : ears.leftAt) :
+                                    m.rightClicks > 0 ? (swapped ? ears.leftAt : ears.rightAt) : ears.otherAt;
+                        m.pressedAt = new P2(press.x / S, -press.y / S);
+                    }
                     said = null;
                 }
                 ears.left = ears.right = ears.other = ears.events = 0; ears.scroll = 0;
 
                 double k = model.set.size / 100; follower.size = k; follower.allowSleep = model.set.naps; follower.toy = Toys.Read(model.set.toy);
+                follower.allowRoam = model.set.roam;
+                if (script == null) m.edgeFacing = area.EdgeFacing(at, S * k);
                 bool hidden = script == null && !away && known && FullScreen.Hidden(ci);
                 bool textCursor = false;
                 if (script == null)
@@ -270,6 +325,8 @@ sealed class Overlay
                 var style = model.Current;
                 var frame = Still.Frame(follower.anim, style);
                 var feet = area.Fit(new P2(follower.pos.x * S, -follower.pos.y * S), z, frame, style.animal == Animal.picture);
+                if (away || rest || style.hero == Power.none) trail.Clear();
+                else trail.Step(dt, style, follower, win, feet, z, S, fade * model.set.opacity);
                 double x0 = feet.x - Rig.OriginX * z, y0 = feet.y + Rig.OriginY * z;
                 int left = (int)Math.Floor(x0), bottom = (int)Math.Ceiling(y0), w = (int)Math.Ceiling(Rig.CanvasW * z) + 1, h = (int)Math.Ceiling(Rig.CanvasH * z) + 1;
                 if (fade > 0.01 || script != null)
@@ -299,18 +356,21 @@ sealed class Yarn
 {
     sealed class Ball : Layer
     {
-        public Action grab, away; public Ball() : base(true) { }
+        public Action grab, away; public Ball() : base(true, "Cat Cursor yarn") { }
         protected override void WndProc(ref Message m) { if (m.Msg == 0x201) grab(); else if (m.Msg == 0x204) { away(); return; } base.WndProc(ref m); }
     }
     Ball win; double x, y, vx, vy, spin, lx, ly, S = 1; bool grabbed, gone, red, paused;
     const double R = 17;
     public bool Present => win != null;
     public bool Moving => win != null && (grabbed || M.hypot(vx, vy) > 3);
+    bool excluded;
+    public void Exclude(bool hide) { excluded = hide; win?.Exclude(hide); }
 
     public void Toss()
     {
         Native.GetCursorPos(out var p); S = Native.Scale(p); gone = false;
         if (win == null) win = new Ball { grab = () => { grabbed = true; vx = vy = 0; }, away = () => gone = true };
+        win.Exclude(excluded);
         x = lx = p.x; y = ly = p.y; vx = M.random(380, 620) * (M.random(0, 1) < 0.5 ? 1 : -1) * S; vy = M.random(-300, 300) * S;
         Paint(); if (!paused) { win.Show(true); win.Raise(); }
     }

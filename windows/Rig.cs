@@ -36,6 +36,15 @@ sealed class Rig
     const float camS = 0.42f, camC = 0.9075f;       // camera looks down about 25 degrees
     public static V2 ProjectGround(float x, float y) => new V2(x, y * camS);
 
+    // Use the same forward pad and camera as the click marks. With two
+    // outstretched paws the contact point is midway between the two.
+    public static V2 Pad(Pose p, float heading)
+    {
+        var v = V3.Mix(p.fl, p.fr, clamp01((p.fr.x - p.fl.x) / 12 + 0.5f)) + new V3(5, 0, -4);
+        float s = 1 - p.squash * 0.5f, ch = cos(heading), sh = sin(heading);
+        return new V2((v.x * ch - v.y * sh) * s, (v.x * sh + v.y * ch) * s * camS + (v.z * (1 + p.squash) + p.lift) * camC);
+    }
+
     public static float GroundHeading(double x, double y) => (float)Math.Atan2(y / camS, x);
     public static double GroundDistance(double x, double y) => hypot(x, y / camS);
 
@@ -76,9 +85,9 @@ sealed class Rig
         o.bones.Add(new[] { Flat(root), Flat(knee), Flat(paw), Flat(foot) });
     }
 
-    public static RigFrame Build(Pose pose, Style s, float heading, EyeMode eyes, float spinner, float time, float shadow = 1) => new Rig(pose, heading).Run(s, eyes, spinner, time, shadow);
+    public static RigFrame Build(Pose pose, Style s, float heading, EyeMode eyes, float spinner, float time, float shadow = 1, float wind = 0) => new Rig(pose, heading).Run(s, eyes, spinner, time, shadow, wind);
 
-    RigFrame Run(Style s, EyeMode eyes, float spinner, float time, float shadow)
+    RigFrame Run(Style s, EyeMode eyes, float spinner, float time, float shadow, float wind)
     {
         // Torso
         var axis = (pose.chest - pose.hip).Unit;
@@ -153,14 +162,29 @@ sealed class Rig
         }
 
         // Accessories
-        if (s.accessory == Accessory.collar || s.accessory == Accessory.bow)
+        if (s.accessory == Accessory.cape)
+        {
+            // Overlapping ribbons attached at the shoulders. Wind lifts the hem
+            // and sends a wave along it as the hero picks up speed.
+            for (int i = -1; i <= 1; i++)
+            {
+                float wave = sin(time * (4 + 13 * wind) + i * 1.3f) * (0.6f + 4.4f * wind);
+                var a = V3.Mix(pose.chest, pose.head, 0.3f) + new V3(-3, i * 7, 3);
+                var b = V3.Mix(pose.chest, pose.hip, 0.55f) + dorsal * (hr + 1.5f + 5 * wind) + new V3(0, i * 9, wave * 0.4f);
+                var c = pose.hip + dorsal * (hr + 0.5f + 9 * wind) - axis * (6 + 10 * wind) + new V3(0, i * 12, wave);
+                var d = c + V3.Mix(new V3(-5, i * 2, -14), new V3(-19, i * 3, 3 - wave * 1.7f), wind);
+                if (!rolling) { c.z = max(7, c.z); d.z = max(5, d.z); }
+                Add(a, 5, b, 5.5f, Part.acc, 3); Add(b, 5.5f, c, 6, Part.acc, 3); Add(c, 6, d, 5, Part.acc, 3);
+            }
+        }
+        if (s.accessory == Accessory.collar || s.accessory == Accessory.bow || s.accessory == Accessory.cape)
         {
             V3 n = V3.Mix(pose.chest, pose.head, 0.42f), f = (pose.head - pose.chest).Unit, fw = (new V3(f.z, 0, -f.x) + new V3(0.001f, 0, 0)).Unit;
             float r = 12.6f * max(s.chub, hs); var prev = n + fw * (r * 0.9f);
             for (int i = 1; i <= 10; i++) { float a = i / 10f * 2 * PI; var q = n + (fw * (cos(a) * 0.9f) + new V3(0, 1, 0) * sin(a)) * r; Add(prev, 2.6f, q, 2.6f, Part.acc, 0); prev = q; }
             var c = n + fw * (r + 2.5f) - f;
             if (s.accessory == Accessory.collar) Add(c - f * 2.5f, 4, c - f * 3, 4, Part.white, 0);
-            else
+            else if (s.accessory == Accessory.bow)
             {
                 foreach (float y in new[] { 1f, -1f }) Add(c + new V3(0, y, 0), 1.6f, c + new V3(0, y * 8.5f, 0) + f * 0.5f, 5, Part.acc, 0);
                 Add(c + fw * 2, 2.6f, c + fw * 2, 2.5f, Part.white, 0);

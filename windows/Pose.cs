@@ -2,7 +2,7 @@ using System;
 using System.Runtime.InteropServices;
 using static M;
 
-enum Act { idle, walk, run, sit, loading, sleep, wake, leftPaw, rightPaw, bothPaws, drag, fall, purr, stretch, meow, roll, play, typing }
+enum Act { idle, walk, run, sit, loading, sleep, wake, leftPaw, rightPaw, bothPaws, drag, fall, purr, stretch, meow, roll, play, typing, scoot }
 enum EyeMode { open = 0, happy = 1, closed = 2, dizzy = 3 }
 
 static class Acts
@@ -73,6 +73,7 @@ sealed class Animator
     public float turnRate, push;    // set by the follower: turning speed, and speeding up (+) or braking (-)
     public float heading = -2.3f;   // ground angle; 0 = right, -pi/2 = towards the viewer
     public float phase;             // walk cycle
+    public float wind;
     public float gait = 1.3f;       // cycles per second, set by the follower
     float stride = 90, walkReach = 11;
     public void Travel(float speed)
@@ -126,6 +127,8 @@ sealed class Animator
     public void step(float dt)
     {
         time += dt;
+        float liftCape = act == Act.run || act == Act.drag ? 1 : act == Act.walk ? 0.42f : 0;
+        wind += (liftCape - wind) * (1 - (float)Math.Exp(-8 * dt));
         // While the button is held, freeze the tap at the moment of contact.
         if (held && (act == Act.leftPaw || act == Act.rightPaw || act == Act.bothPaws) && t > 0.16f) t = 0.16f; else t += dt;
         if (act.Duration() is float d && t > d) t = d;
@@ -200,6 +203,7 @@ sealed class Animator
         break; case Act.walk: walk(ref p);
         break; case Act.run: run(ref p);
         break; case Act.sit: sit(ref p);
+        break; case Act.scoot: Scoot(ref p);
         break; case Act.play: toy.Pose(ref p, t);
         break; case Act.loading:
             sit(ref p);
@@ -312,6 +316,27 @@ sealed class Animator
         p.hl = new V3(-17, 6.5f, 5) + foot(phase + 0.5f, reach, 10, support);
         p.hr = new V3(-17, -6.5f, 5) + foot(phase + 0.45f, reach, 10, support);
         p.squash = s * 0.05f; p.tailUp = 0.6f + c * 0.2f; p.tailCurl = 0.07f + s * 0.05f; p.tailWave = 0.16f; p.earBack = 0.35f; p.hipR = 13.5f; p.chestR = 12.5f;
+    }
+    // Four pulls in 2.4 seconds. The front feet reach out while the rump
+    // is still, then brace as the body slides forward between them.
+    public static float ScootTravel(double seconds)
+    {
+        float t = clamp((float)seconds / 0.6f, 0, 4);
+        return ((int)t + smooth((frac(t) - 0.32f) / 0.6f)) / 4;
+    }
+    void Scoot(ref Pose p)
+    {
+        sit(ref p);
+        float u = frac(t / 0.6f), pull = smooth((u - 0.32f) / 0.6f);
+        float bounce = sin(PI * pull), sway = sin(t * PI / 0.6f);
+        p.hip = new V3(-9, 2 * sway, 14); p.chest = new V3(4 + 6 * bounce, 0, 32 - 3 * bounce);
+        p.head = new V3(11 + 9 * bounce, 0, 55 - 4 * bounce); p.headRoll = 0.13f * sway;
+        p.headPitch = 0.08f - 0.23f * bounce; p.earBack = 0.32f * bounce;
+        p.hl = new V3(10, 12, 7 + 2 * sway); p.hr = new V3(10, -12, 7 - 2 * sway);
+        float reach = clamp01(u / 0.32f);
+        p.fl = new V3(10 + 20 * (smooth(reach) - pull), 6, 5 + 10 * sin(PI * reach));
+        p.fr = p.fl + new V3(0, -12, 0);
+        p.tailUp = 0.38f + 0.23f * bounce; p.tailSide = 0.35f * sway; p.tailSideCurl = 0.18f * sway;
     }
     void sit(ref Pose p) {
         float b = sin(time * 2.1f);

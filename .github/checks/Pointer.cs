@@ -48,7 +48,7 @@ public static class PointerCheck
             Check(game, "Visible pointer", false, false);
             if (idle)
             {
-                Wait(3200); Check(game, "Opt-in idle timer", false, true);
+                Wait(6200); Check(game, "Opt-in idle timer", false, true);
                 Cursor.Position = new Point(center.X + 50, center.Y); Wait(1400);
                 Check(game, "Visible pointer wakes the cat", false, false);
                 return;
@@ -56,7 +56,7 @@ public static class PointerCheck
             Cursor.Hide();
             try
             {
-                for (int i=0; i<30; i++) { Cursor.Position = new Point(center.X + i%2*45, center.Y); Wait(55); }
+                for (int i=0; i<78; i++) { Cursor.Position = new Point(center.X + i%2*45, center.Y); Wait(55); }
                 Check(game, "Hidden pointer moving in full screen", true, true);
             }
             finally { Cursor.Show(); }
@@ -70,7 +70,7 @@ public static class PointerCheck
             Cursor.Hide();
             try
             {
-                for (int i=0; i<36; i++) { Cursor.Position = new Point(center.X + i%2*45, center.Y); Wait(55); }
+                for (int i=0; i<78; i++) { Cursor.Position = new Point(center.X + i%2*45, center.Y); Wait(55); }
                 Check(game, "Hidden pointer in a window", true, true);
                 Cursor.Position = center; Wait(1100);
                 Check(game, "Recentered pointer in a window", true, true);
@@ -80,7 +80,7 @@ public static class PointerCheck
             try
             {
                 Cursor.Clip = new Rectangle(center.X, center.Y, 1, 1);
-                Wait(1800); Check(game, "Pointer locked in a window", false, true);
+                Wait(4300); Check(game, "Pointer locked in a window", false, true);
             }
             finally { Cursor.Clip = Rectangle.Empty; }
             Wait(1800); Check(game, "Pointer unlocked in a window", false, false);

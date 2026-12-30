@@ -54,21 +54,35 @@ static class SelfTest
 
         var f = Fresh(); f.toy = Plaything.yarn; f.jump(m.p);
         var edge = new P2(screen.r, -screen.b);
-        for (int i = 0; i < 5; i++) f.step(1 / 60.0, m, edge);
-        Check("runs toward the corner", f.anim.act == Act.run && f.pos.x > m.p.x && f.pos.x < edge.x - 100 && f.pos.y < m.p.y);
-        bool silent = true;
-        for (int i = 0; i < 300; i++) { m.p.x += i % 2 == 0 ? 100 : -100; f.step(1 / 60.0, m, edge); silent &= f.cue == null; }
-        Check("sleeps quietly inside the lower right corner", silent && f.anim.act == Act.sleep && f.anim.eyes == EyeMode.closed && f.anim.toyShow == 0
+        bool silent = true; double peak = 0, first = 0, last = 0, arrival = 0;
+        for (int i = 0; i < 300; i++)
+        {
+            m.p.x += i % 2 == 0 ? 100 : -100;
+            var prev = f.pos; f.step(1 / 60.0, m, edge);
+            double speed = 60 * M.hypot(f.pos.x - prev.x, f.pos.y - prev.y);
+            peak = Math.Max(peak, speed); if (i == 4) first = speed;
+            if (arrival == 0 && f.anim.act == Act.sit) arrival = i/60.0;
+            if (arrival == 0) last = speed;
+            silent &= f.cue == null;
+        }
+        Check("accelerates and brakes gently on the way to the corner", first < 55 && peak > 285 && peak < 351 &&
+            last < 60 && arrival > 2.9 && arrival < 4.5, $"arrival {arrival:0.00}s, peak {peak:0.00}, first {first:0.0}, last {last:0.0}");
+        Check("sits before choosing an activity", silent && f.anim.act == Act.sit && f.anim.toyShow == 0
             && f.pos.x > edge.x - 80 && f.pos.x < edge.x - 30 && f.pos.y < edge.y + 60 && f.pos.y > edge.y + 15);
-        var cycle = new HashSet<Act>(); bool nearby = true;
-        for (int i = 0; i < 2880; i++)
+        var cycle = new HashSet<Act>(); bool nearby = true, slept = false;
+        for (int i = 0; i < 60 * 180; i++)
         {
             f.step(1 / 60.0, m, edge); cycle.Add(f.anim.act);
             nearby &= f.pos.x > edge.x - 120 && f.pos.x < edge.x && f.pos.y < edge.y + 60 && f.pos.y > edge.y;
             silent &= f.cue == null;
+            if (!slept && f.anim.act == Act.sleep)
+            {
+                Check("does something before the first nap", cycle.Count >= 3);
+                slept = true;
+            }
         }
-        Check("walks, stretches, plays and sleeps again", silent && nearby && f.anim.act == Act.sleep &&
-            cycle.IsSupersetOf(new[] { Act.wake, Act.walk, Act.stretch, Act.play, Act.sleep }));
+        Check("varied corner routine stays local and quiet", silent && nearby &&
+            cycle.IsSupersetOf(new[] { Act.meow, Act.wake, Act.walk, Act.run, Act.scoot, Act.stretch, Act.play, Act.sleep }));
         f.allowSleep = false; f.toy = Plaything.none; cycle.Clear();
         for (int i = 0; i < 1800; i++) { f.step(1 / 60.0, m, edge); cycle.Add(f.anim.act); }
         Check("respects disabled naps and toys", !cycle.Contains(Act.play) && !cycle.Contains(Act.sleep));
@@ -214,12 +228,107 @@ static class SelfTest
         Check("keep clear of gaps between offset monitors", screens.Fit(new P2(-2, -100), 1, cat, false).x <= -50);
     }
 
+    static void PointerTest()
+    {
+        foreach (var action in new[] { Act.leftPaw, Act.rightPaw, Act.bothPaws })
+        foreach (int fps in new[] { 30, 60, 144 })
+        {
+            // The pause menu unlocks the pointer. A quick click and a move
+            // elsewhere can both happen before the first visible frame.
+            var f = Fresh(); f.jump(new P2(960, -540));
+            double dt = 1.0 / fps, miss = 1000;
+            for (int i = 0; i < fps*5; i++)
+                f.step(dt, new MouseSample { p = new P2(960,-540), leftClicks = 1 }, new P2(1920, -1080));
+            var goal = new P2(810,-470);
+            int hits = 0;
+            for (int i = 0; i < fps*2; i++)
+            {
+                var m = At(1010, -540);
+                if (i == 0)
+                {
+                    m.pressedAt = goal;
+                    if (action == Act.leftPaw) m.leftClicks = 1;
+                    if (action == Act.rightPaw) m.rightClicks = 1;
+                    if (action == Act.bothPaws) m.otherClicks = 1;
+                }
+                f.step(dt, m);
+                if (f.anim.act != action || !f.Contact.HasValue) continue;
+                var paw = Still.Frame(f.anim, Style.Builtins[0]).paw;
+                double error = M.hypot(f.pos.x + f.size*(paw.x - Rig.OriginX) - goal.x, f.pos.y + f.size*(paw.y - Rig.OriginY) - goal.y);
+                miss = hits++ == 0 ? error : Math.Max(miss, error);
+            }
+            Check($"pause menu {action} returns to the press at {fps} fps", hits > 1 && miss < .01, miss);
+        }
+        foreach (double size in new[] { 0.36, 0.72, 1.0, 1.5 })
+        foreach (var action in new[] { Act.leftPaw, Act.rightPaw, Act.bothPaws })
+        {
+            var cat = Fresh(); cat.size = size;
+            Go(1, cat, (t, i) => At(500, 500));
+            var quiet = Still.Frame(cat.anim, Style.Builtins[0]).paw;
+            double gap = M.hypot(cat.pos.x + size * (quiet.x - Rig.OriginX) - 500, cat.pos.y + size * (quiet.y - Rig.OriginY) - 500);
+            Check($"paw leaves room at {size}", gap > 20 * size);
+            int hits = 0; double miss = 0;
+            for (int i = 0; i < 40; i++)
+            {
+                var m = At(i == 0 ? 500 : 525, 500);
+                if (i == 0)
+                {
+                    if (action == Act.leftPaw) m.leftClicks++;
+                    if (action == Act.rightPaw) m.rightClicks++;
+                    if (action == Act.bothPaws) m.otherClicks++;
+                }
+                cat.step(1 / 60.0, m);
+                if (cat.anim.act != action || !cat.Contact.HasValue) continue;
+                var pad = Still.Frame(cat.anim, Style.Builtins[0]).paw;
+                miss = Math.Max(miss, M.hypot(cat.pos.x + size * (pad.x - Rig.OriginX) - 500, cat.pos.y + size * (pad.y - Rig.OriginY) - 500));
+                hits++;
+            }
+            Check($"{action} lands at the mouse-down point at {size}", hits >= 4 && miss < 0.01, miss);
+        }
+        var wanderer = Fresh(); var start = wanderer.pos;
+        var idle = Go(8.3, wanderer, (t, i) => At(500, 500));
+        Check("scoots away quietly", wanderer.Roaming && idle.Contains(Act.scoot) && Math.Abs(wanderer.pos.x - start.x) > 40 && wanderer.cue == null);
+        wanderer.step(1 / 60.0, At(501, 500));
+        Check("motion interrupts scooting", !wanderer.Roaming && wanderer.anim.act != Act.scoot);
+        wanderer.allowRoam = false;
+        Check("can stay beside the pointer", !Go(13, wanderer, (t, i) => At(501, 500)).Contains(Act.scoot));
+    }
+
+    static void PowersTest()
+    {
+        var old = Style.Builtins[0].ToJson(); old.Remove("hero");
+        Check("normal styles keep their appearance", Style.FromJson(old).hero == Power.none);
+        var heroes = Style.Builtins.Where(s => s.hero != Power.none).ToArray();
+        Check("one preset per power", heroes.Select(s => s.hero).Distinct().Count() == 6);
+        var trail = new Powers();
+        foreach (var s in heroes)
+        {
+            Check(s.id + " saves power and costume", Style.FromJson(s.ToJson()).Key == s.Key);
+            var feet = new P2(-560, 210);
+            for (int i = 0; i < 120; i++)
+            {
+                feet.x += 6; trail.Step(1.0/60, s, Act.run, feet, .72);
+            }
+            var r = trail.Bounds();
+            Check(s.id + " leaves a bounded trail", trail.Count > 5 && trail.Count <= 144 &&
+                r.Left < feet.x-65 && r.Width < 600, r);
+            for (int i = 0; i < 80; i++) trail.Step(1.0/60, s, Act.sit, feet, .72);
+            Check(s.id + " fades after running", trail.Count == 0);
+            trail.Step(1.0/60, s, Act.leftPaw, feet, .72, feet);
+            Check(s.id + " spark at the paw", trail.Count > 3 && trail.Bounds().Contains((int)feet.x, (int)feet.y));
+            for (int i = 0; i < 80; i++) trail.Step(1.0/60, s, Act.leftPaw, feet, .72, feet);
+            Check(s.id + " never repeats while held", trail.Count == 0);
+            trail.Step(.04, s, Act.run, new P2(220, 210), .72);
+            trail.Step(.04, Style.Builtins[0], Act.run, feet, .72);
+            Check(s.id + " clears on a style switch", trail.Count == 0);
+        }
+    }
+
     public static bool Logic(string path)
     {
-        FullScreenTest(); MotionTest(); TypingTest(); EdgeTest();
+        FullScreenTest(); MotionTest(); TypingTest(); EdgeTest(); PointerTest(); PowersTest();
         var f = Fresh(); Check("settles to idle", f.anim.act == Act.idle, f.anim.act);
-        var paw = Rig.ProjectGround(M.cos(f.anim.heading) * 33, M.sin(f.anim.heading) * 33);
-        Check("paws rest on the pointer", M.hypot(f.pos.x + paw.x * 0.72 - 500, f.pos.y + paw.y * 0.72 - 501) < 2);
+        Check("rests near the pointer with a gap", f.gap > 26 && f.gap < 39, f.gap);
         foreach (var (n, x, y) in new[] { ("right", 900.0, 500.0), ("left", 100, 500), ("up", 500, 900), ("down", 500, 100) }) { f = Fresh(); var r = Go(0.6, f, (t, i) => At(x, y)); Check("runs " + n, r.Contains(Act.run)); Check("catches up " + n, M.hypot(f.pos.x - x, f.pos.y - y) < 45, f.gap); }
         foreach (var (n, a) in new[] { ("right", 0f), ("left", M.PI), ("up", M.PI / 2), ("down", -M.PI / 2) }) foreach (var v in new[] { 60.0, 150, 400 })
             { f = Fresh(); Go(1, f, (t, i) => At(500 + Math.Cos(a) * v * t, 500 + Math.Sin(a) * v * t)); Check($"faces {n} when going {n} at {v}", M.abs(M.wrapAngle(f.anim.heading - a)) < 0.3f, f.anim.heading); }
@@ -476,6 +585,7 @@ static class SelfTest
             foreach (var id in new[] { "midnight", "bunny" }) using (var i = Still.Image(Style.Builtins.First(x => x.id == id), Act.meow, 0.5f)) i.Save(Path.Combine(dir, l.id + "-says-" + id + ".png"), ImageFormat.Png);
         }
         Check("switches languages while open", bad == null && model.custom.Count == 0, bad); step = "language menu"; var menu = s.Languages(); Check("the picker lists every language", Studio.Count(menu, "language") == Lang.All.Count + 1, Studio.Count(menu, "language")); s.OpenLanguages(true); Wait(0.3); Check("the picker opens", s.LanguagesOpen); Shot(Path.Combine(dir, "picker-screen.png")); s.OpenLanguages(false); Wait(0.3); Check("the picker closes", !s.LanguagesOpen && bad == null, bad); model.Speak("en");
+        step = "powers"; model.Select("voltpaw"); s.OpenTab(3); Wait(.5); s.Snap(Path.Combine(dir, "studio-power.png"));
         step = "own styles"; model.Select("fox"); model.Edit(x => x.fur = "3366FF"); model.Add(Style.Surprise()); Wait(0.6); s.Snap(Path.Combine(dir, "studio-own.png"));
         foreach (bool red in new[] { true, false }) { Model.Red = red; Still.AppIcon(Style.Builtins[1], 256).Save(Path.Combine(dir, red ? "icon-yarn.png" : "icon-parts.png")); }
         step = "every setting"; int pressed = 0; foreach (var look in new[] { "parts", "yarn" }) { s.Dress(look); for (int i = 0; i < 6; i++) { pressed += s.ClickForm(i); Wait(0.05); } } Check("every setting moves", pressed > 100 && bad == null, pressed + " " + bad); Check("the design is remembered", model.set.look == "yarn"); s.Snap(Path.Combine(dir, "studio-after.png")); Check("own styles appear", model.custom.Count == 2 && bad == null, bad);

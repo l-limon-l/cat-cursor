@@ -95,9 +95,20 @@ float4 shade(float2 at) {
             m = r > .3 ? 1 - smoothstep(.2, .28, length(o - (r - .5) * .3)) : 0;
             if (part == 2 && f > .3 && uu < .25) m = 0;
             if (part == 7) m = 0;
+        } else if (pat >= 6) {
+            if (part <= 1 || (part >= 3 && part <= 7)) m = 1;
+            if (part == 2 && hh > 0 && f > 0) {
+                float se = 1.5 * aa / u.headC.w;
+                float mask = abs(uu - .03) - .27 + .10 * abs(l) - .05 * (1 - smoothstep(.0, .12, abs(l)));
+                m = pat == 6 ? cover(max(mask, abs(l) - .93), se) : 1 - cover(length(float2(l * .92, uu + .62)) - .46, se);
+            } else if (pat == 7 && (part == 2 || part == 8)) m = 1;
+            else if (part == 2 && hh > 0) m = 1 - smoothstep(.08, .12, abs(uu - .03));
         }
         col = lerp(col, u.fur2.rgb, clamp(m, 0.0, 1.0));
-        if (u.p3.z == 1 && part == 7) col = u.inner.rgb;                       // fox socks
+        if (pat >= 6) {
+            float trim = part == 7 ? 1.0 : (part == 4 || part == 6) ? smoothstep(.70, .74, T) : part == 0 ? 1 - smoothstep(.055, .075, abs(T - .30)) : 0.0;
+            col = lerp(col, u.acc.rgb, trim);
+        } else if (u.p3.z == 1 && part == 7) col = u.inner.rgb;
         if (u.p3.z == 3 && part == 12) col = u.fur2.rgb;                       // bear muzzle
         if (part == 8 && u.p3.z != 4) {                                        // inside of the ear
             float d = w.info.w > 0 ? dEar : dEar2, low = u.p3.z == 3 ? 1.0 : smoothstep(.12, .5, T);

@@ -23,6 +23,19 @@ sealed class DisplayArea
         }
     }
 
+    public int EdgeFacing(Native.POINT mouse, double scale)
+    {
+        int space = (int)Math.Ceiling(115 * scale);
+        bool left = false, right = false;
+        foreach (var r in regions)
+        {
+            if (!r.Contains(mouse.x, mouse.y)) continue;
+            left |= mouse.x - r.Left > space;
+            right |= r.Right - mouse.x > space;
+        }
+        return left == right ? 0 : left ? 1 : -1;
+    }
+
     public P2 Fit(P2 feet, double scale, RigFrame frame, bool picture)
     {
         // A stable minimum footprint prevents breathing and footsteps moving the whole
