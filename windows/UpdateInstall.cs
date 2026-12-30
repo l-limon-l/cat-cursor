@@ -57,6 +57,17 @@ static class UpdateInstall
         return false;
     }
 
+    // On Windows an exiting process and its pointer guard can still have
+    // the image mapped briefly. This applies to both the upgrade and rollback.
+    static void Replace(string source, string target, string backup)
+    {
+        for (int i = 0; ; i++)
+        {
+            try { File.Replace(source, target, backup); return; }
+            catch (Exception e) when (i < 50 && (e is IOException || e is UnauthorizedAccessException)) { Thread.Sleep(150); }
+        }
+    }
+
     // Entry point in the verified, newer executable. The destination comes from
     // the live parent, not a user-supplied path or a file from the network.
     public static int Apply(string[] args)
@@ -82,12 +93,8 @@ static class UpdateInstall
             bool replaced = false;
             try
             {
-                // The guard exits shortly after the tray. Wait out any remaining file lock.
-                for (int i = 0; ; i++)
-                {
-                    try { File.Replace(temp, target, backup); replaced = true; break; }
-                    catch (Exception e) when (i < 50 && (e is IOException || e is UnauthorizedAccessException)) { Thread.Sleep(150); }
-                }
+                Replace(temp, target, backup);
+                replaced = true;
                 using (var boot = new EventWaitHandle(false, EventResetMode.AutoReset, Signal(id) + ".Boot"))
                 using (var next = Start(target, "--background --updated " + id))
                 {
@@ -97,7 +104,7 @@ static class UpdateInstall
             }
             catch (Exception e) when (!(e is OutOfMemoryException)) { Log(e); }
             // If startup failed, restore the prior binary and avoid a restart loop.
-            if (replaced) File.Replace(backup, target, null);
+            if (replaced) Replace(backup, target, null);
             using (Start(target, "--background --update-failed " + id)) { }
             return 1;
         }
