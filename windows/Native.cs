@@ -26,6 +26,7 @@ static class Native
     [DllImport("gdi32.dll")] public static extern bool GdiFlush();
     [DllImport("gdi32.dll")] public static extern IntPtr ExtCreateRegion(IntPtr transform, int bytes, [In] int[] data);
     [DllImport("user32.dll")] public static extern int SetWindowRgn(IntPtr window, IntPtr region, bool redraw);
+    [DllImport("user32.dll")] public static extern int GetWindowRgnBox(IntPtr window, out RECT box);
     [DllImport("user32.dll")] public static extern int SetWindowLong(IntPtr window, int index, int value);
     [DllImport("gdi32.dll")] public static extern IntPtr CreateBitmap(int w, int h, uint planes, uint bpp, byte[] bits);
 

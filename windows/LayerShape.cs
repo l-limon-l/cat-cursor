@@ -8,14 +8,25 @@ sealed class LayerShape
     int[] data = new int[2048];
     bool applied;
 
-    internal unsafe bool Trace(IntPtr bits, int w, int h)
+    // Only trim transparent padding. The desktop position of every visible
+    // pixel is unchanged when the source and destination move together.
+    public static unsafe bool CanInset(Surface s)
+    {
+        if (s.w < 2) return false;
+        var p = (uint*)s.bits;
+        for (int i = 0; i < s.w * s.h; i += s.w)
+            if (p[i] >= 0x01000000u) return false;
+        return true;
+    }
+
+    unsafe bool Trace(IntPtr bits, int w, int h, int inset)
     {
         int end = 8, left = w, right = 0, top = h, bottom = 0;
         bool changed = !applied;
         var p = (uint*)bits;
         for (int y = 0; y < h; y++, p += w)
         {
-            int x = 0;
+            int x = inset;
             while (x < w)
             {
                 while (x < w && p[x] < 0x01000000u) x++;
@@ -23,9 +34,9 @@ sealed class LayerShape
                 int start = x;
                 while (x < w && p[x] >= 0x01000000u) x++;
                 if (end == data.Length) Array.Resize(ref data, end * 2);
-                changed |= data[end] != start || data[end + 1] != y || data[end + 2] != x;
-                data[end++] = start; data[end++] = y; data[end++] = x; data[end++] = y + 1;
-                left = Math.Min(left, start); right = Math.Max(right, x);
+                changed |= data[end] != start - inset || data[end + 1] != y || data[end + 2] != x - inset;
+                data[end++] = start - inset; data[end++] = y; data[end++] = x - inset; data[end++] = y + 1;
+                left = Math.Min(left, start - inset); right = Math.Max(right, x - inset);
                 top = Math.Min(top, y); bottom = y + 1;
             }
         }
@@ -38,13 +49,17 @@ sealed class LayerShape
         return true;
     }
 
-    public void Apply(IntPtr window, Surface s)
+    public bool Apply(IntPtr window, Surface s, int inset, bool reset)
     {
-        if (!Trace(s.bits, s.w, s.h)) return;
+        // Windows may have dropped our clipping region while the pose was
+        // unchanged. The cached scanlines alone cannot tell us that.
+        if (!Trace(s.bits, s.w, s.h, inset) && !reset &&
+            Native.GetWindowRgnBox(window, out var box) != 0 &&
+            box.l == data[4] && box.t == data[5] && box.r == data[6] && box.b == data[7]) return true;
         IntPtr region = Native.ExtCreateRegion(IntPtr.Zero, 32 + data[3], data);
         applied = region != IntPtr.Zero && Native.SetWindowRgn(window, region, false) != 0;
-        if (applied) return; // Windows owns the region after a successful call.
+        if (applied) return true; // Windows owns the region after a successful call.
         if (region != IntPtr.Zero) Native.DeleteObject(region);
-        Native.SetWindowRgn(window, IntPtr.Zero, false); // never clip to an old pose
+        return false;
     }
 }

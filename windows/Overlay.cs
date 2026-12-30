@@ -22,17 +22,25 @@ class Layer : NativeWindow, IDisposable
         if (hide != excluded && Native.SetWindowDisplayAffinity(Handle, hide ? 0x11u : 0u)) excluded = hide;
     }
     public Surface Canvas(int w, int h) { if (s == null || s.w != w || s.h != h) { s?.Dispose(); s = new Surface(w, h); } return s; }
-    public void Present(int x, int y, double alpha)
+    void HideFailedFrame()
     {
-        var at = new Native.POINT { x = x, y = y }; var zero = new Native.POINT(); var size = new Native.SIZE { w = s.w, h = s.h };
+        if (Visible) Native.ShowWindow(Handle, 0);
+        Visible = false; failed = true; Alpha = 0;
+    }
+    public void Present(int x, int y, double alpha, bool inset = false)
+    {
+        // Keep the last valid image in Windows. Do not export a damaged
+        // source to OBS or replace the outline with a solid rectangle.
+        if (alpha > 0 && s.BlackBackdrop()) { Alpha = 0; return; }
+        int skip = inset && LayerShape.CanInset(s) ? 1 : 0;
+        var at = new Native.POINT { x = x + skip, y = y }; var from = new Native.POINT { x = skip }; var size = new Native.SIZE { w = s.w - skip, h = s.h };
         var b = new Native.BLEND { alpha = (byte)Math.Round(255 * Math.Max(0, Math.Min(1, alpha))), format = 1 };
-        bool Submit() => Native.UpdateLayeredWindow(Handle, IntPtr.Zero, ref at, ref size, s.dc, ref zero, 0, ref b, 2);
+        bool Submit() => Native.UpdateLayeredWindow(Handle, IntPtr.Zero, ref at, ref size, s.dc, ref from, 0, ref b, 2);
         if (!Submit())
         {
             // An external change to layered-window attributes can disable
             // UpdateLayeredWindow until WS_EX_LAYERED is cleared and set again.
-            if (Visible) Native.ShowWindow(Handle, 0);
-            Visible = false; failed = true; Alpha = 0;
+            HideFailedFrame();
             const int style = -20, layered = 0x80000;
             int flags = Native.GetWindowLong(Handle, style);
             Native.SetWindowLong(Handle, style, flags & ~layered);
@@ -40,7 +48,7 @@ class Layer : NativeWindow, IDisposable
             if (excluded) Native.SetWindowDisplayAffinity(Handle, 0x11u);
             if (!Submit()) return;
         }
-        if (b.alpha != 0) shape.Apply(Handle, s);
+        if (b.alpha != 0 && !shape.Apply(Handle, s, skip, failed)) { HideFailedFrame(); return; }
         Bounds = new Rectangle(x, y, s.w, s.h); Alpha = b.alpha;
         if (failed) { failed = false; Show(wanted); }
     }
@@ -525,10 +533,15 @@ sealed class Overlay
                 else trail.Step(dt, style, follower, win, feet, z, S, fade * model.set.opacity);
                 double x0 = feet.x - Rig.OriginX * z, y0 = feet.y + Rig.OriginY * z;
                 int left = (int)Math.Floor(x0), bottom = (int)Math.Ceiling(y0), w = (int)Math.Ceiling(Rig.CanvasW * z) + 1, h = (int)Math.Ceiling(Rig.CanvasH * z) + 1;
+                bool quiet = follower.idle > 1.5 && M.hypot(follower.pos.x - was.x, follower.pos.y - was.y) < 0.05 &&
+                    !yarn.Moving && follower.anim.act != Act.play && !follower.anim.act.IsTrick() && !follower.Watching;
                 if (fade > 0.01 || script != null)
                 {
                     var c = win.Canvas(w, h); Still.Live(c, follower.anim, style, (float)z, (float)((left - x0) / z), (float)((y0 - bottom) / z), frame: frame);
-                    win.Present(left, bottom - h, fade * model.set.opacity); watch?.Invoke(scripted, c, follower);
+                    // A stalled desktop surface can stay black until the next
+                    // move. Refresh its bounds at rest without moving the cat.
+                    bool inset = quiet && (Environment.TickCount & 256) != 0;
+                    win.Present(left, bottom - h, fade * model.set.opacity, inset); watch?.Invoke(scripted, c, follower);
                 }
                 else win.Present(left, bottom - h, 0);
                 yarn.Pause(rest || away, at);
@@ -538,11 +551,18 @@ sealed class Overlay
                 else if (Obs.Requested) Obs.Capture(model.set.obsDisplay, window, trail, yarn.Layer, win);
 
                 // Napping costs next to nothing: drop the frame rate when little is happening.
-                bool quiet = follower.idle > 1.5 && M.hypot(follower.pos.x - was.x, follower.pos.y - was.y) < 0.05 &&
-                    !yarn.Moving && follower.anim.act != Act.play && !follower.anim.act.IsTrick() && !follower.Watching;
                 if (script != null) Thread.Sleep(8);
-                else if (follower.anim.act == Act.sleep && (rest || follower.idle > 45) || fade < 0.01) Thread.Sleep(55);
-                else if (quiet) Thread.Sleep(26);
+                else if (fade < 0.01) Thread.Sleep(55);
+                else if (quiet || follower.anim.act == Act.sleep && (rest || follower.idle > 45))
+                {
+                    // Wait for composition just like the moving path, within
+                    // the existing idle frame budget.
+                    double start = clock.Elapsed.TotalSeconds;
+                    Native.DwmFlush();
+                    int delay = follower.anim.act == Act.sleep ? 55 : 26;
+                    int leftMs = delay - (int)((clock.Elapsed.TotalSeconds - start) * 1000);
+                    if (leftMs > 0) Thread.Sleep(leftMs);
+                }
                 else if (Native.DwmFlush() != 0) Thread.Sleep(15);
             }
             LayerHandle = IntPtr.Zero; yarn.Remove();

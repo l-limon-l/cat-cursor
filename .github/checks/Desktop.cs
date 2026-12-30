@@ -80,6 +80,71 @@ static class DesktopCheck
             }
         }
     }
+    // Never move the mouse or advance the pose. Losing the region in this
+    // state used to leave the cached silhouette out of sync with Windows.
+    static void Sitting(Point center, Color background)
+    {
+        using (var layer = new Layer(false, "Cat Cursor stationary test"))
+        {
+            var pointer = Cursor.Position;
+            var style = Style.Builtins.First(s => s.id == "siamese").Copy();
+            style.accessory = Accessory.santa; style.outlineWidth = 0;
+            var a = new Animator { heading = -0.56f };
+            a.play(Act.sit); a.seek(2);
+            var s = layer.Canvas(206, 189);
+            var dest = new Rectangle(center.X - s.w / 2, center.Y - s.h / 2, s.w, s.h);
+            Still.Live(s, a, style, 0.85f);
+            layer.Present(dest.X, dest.Y, 1); layer.Show(true); Pump(150);
+            void LoseAlpha()
+            {
+                var at = new Native.POINT { x = dest.X, y = dest.Y }; var from = new Native.POINT();
+                var size = new Native.SIZE { w = s.w, h = s.h };
+                var blend = new Native.BLEND { alpha = 255, format = 0 };
+                Require(Native.UpdateLayeredWindow(layer.Handle, IntPtr.Zero, ref at, ref size, s.dc, ref from, 0, ref blend, 2),
+                        "simulate lost alpha while sitting");
+                Pump(125);
+            }
+            using (var reference = Shot(dest, "sit-reference"))
+            {
+                int fur = 0;
+                for (int y = 0; y < s.h; y++)
+                    for (int x = 0; x < s.w; x++) if (reference.GetPixel(x, y).R > background.R + 60) fur++;
+                Require(fur > 300 && !s.BlackBackdrop(), "stationary cat initially visible");
+                Require(Native.SetWindowRgn(layer.Handle, IntPtr.Zero, false) != 0, "simulate lost region");
+                LoseAlpha();
+                using (var broken = Shot(dest, "sit-fault"))
+                    Require(broken.GetPixel(4,4).R < 5, "reproduced an opaque black rectangle");
+                layer.Present(dest.X, dest.Y, 1);
+                LoseAlpha();
+                using (var repaired = Shot(dest, "sit-restored"))
+                    Require(repaired.GetPixel(4,4).ToArgb() == background.ToArgb(), "same pose restored its clipping region");
+
+                for (int i = 0; i < 6; i++)
+                {
+                    bool inset = i % 2 == 0;
+                    layer.Present(dest.X, dest.Y, 1, inset);
+                    Pump(110);
+                    Require(GetWindowRect(layer.Handle, out var rect) && rect.l == dest.Left + (inset ? 1 : 0) &&
+                        rect.r == dest.Right && layer.Bounds == dest, "refresh changes only the transparent margin " + i);
+                    using (var shot = Shot(dest, "sit-" + i))
+                    {
+                        int different = 0;
+                        for (int y = 0; y < s.h; y++) for (int x = 0; x < s.w; x++)
+                            if (reference.GetPixel(x,y) != shot.GetPixel(x,y)) different++;
+                        Require(different == 0, $"idle redraw {i}, {different} changed pixels");
+                    }
+                }
+                using (var g = Graphics.FromImage(s.bmp)) g.Clear(Color.Black);
+                layer.Present(dest.X, dest.Y, 1); Pump(125);
+                using (var rejected = Shot(dest, "sit-rejected"))
+                    Require(s.BlackBackdrop() && layer.Alpha == 0 && layer.Visible &&
+                            rejected.GetPixel(4,4).ToArgb() == background.ToArgb(), "reject black frame before desktop and OBS");
+                Still.Live(s, a, style, 0.85f);
+                layer.Present(dest.X, dest.Y, 1);
+                Require(layer.Alpha == 255 && Cursor.Position == pointer, "resumed without mouse movement");
+            }
+        }
+    }
     static void TestDesktop()
     {
         Application.EnableVisualStyles();
@@ -98,6 +163,7 @@ static class DesktopCheck
             Native.SendInput(1, new[] { new Native.MOUSEINPUT { dx = 2, dy = 1, flags = 1 } }, Marshal.SizeOf(typeof(Native.MOUSEINPUT)));
             Pump(250);
             Transparency(center, form.BackColor);
+            Sitting(center, form.BackColor);
             Cursor.Position = center;
             long arrow = SystemPointer.Fingerprint();
             overlay.Start();

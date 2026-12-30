@@ -17,7 +17,7 @@ static class Still
     {
         bool pic = s.animal == Animal.picture;
         var f = frame ?? Frame(a, s);
-        if (pic) to.Clear(); else Renderer.Shared.Draw(f, to, scale, ox, oy);
+        if (pic) to.Clear(); else Renderer.Shared.Draw(f, to, scale, ox, oy, fullSprite: true);
         if (!pic && !bones && !Effects.Active(a)) return;
         using (var g = Graphics.FromImage(to.bmp)) { Effects.Setup(g, to.h, scale, ox, oy); if (pic) Sticker.Draw(g, a, s); Effects.Draw(g, a, f, s, bones && !pic); }
     }

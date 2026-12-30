@@ -21,6 +21,15 @@ sealed class Surface : IDisposable
         old = Native.SelectObject(dc, dib); bmp = new Bitmap(w, h, w * 4, PixelFormat.Format32bppPArgb, bits);
     }
     public unsafe void Clear() { var p = (uint*)bits; for (int i = 0; i < w * h; i++) p[i] = 0; }
+    // A complete sprite always has a clear margin. Check only the extreme
+    // corners, never colour-key the fur, outlines or black pixels inside it.
+    public unsafe bool BlackBackdrop()
+    {
+        var p = (uint*)bits;
+        uint corner = p[0];
+        return corner >= 0x01000000u && (corner & 0xffffffu) == 0 &&
+            p[w - 1] == corner && p[(h - 1) * w] == corner && p[h * w - 1] == corner;
+    }
     public void Dispose() { bmp.Dispose(); Native.SelectObject(dc, old); Native.DeleteObject(dib); Native.DeleteDC(dc); }
 }
 
@@ -99,11 +108,14 @@ sealed unsafe class Renderer
     }
 
     /// Fills the surface with one frame. `ox`, `oy` is the canvas point at the bottom left corner.
-    public void Draw(RigFrame f, Surface to, float scale, float ox = 0, float oy = 0)
+    public void Draw(RigFrame f, Surface to, float scale, float ox = 0, float oy = 0, bool fullSprite = false)
     {
         lock (this)
         {
             if (!Try(f, to, scale, ox, oy)) { Reset(); if (!Try(f, to, scale, ox, oy)) throw new InvalidOperationException("The graphics driver stopped responding"); }
+            // A successful map can still yield a corrupt alpha channel. Retry
+            // the identical pose once before the overlay considers showing it.
+            if (fullSprite && to.BlackBackdrop()) Try(f, to, scale, ox, oy);
         }
     }
     bool Try(RigFrame f, Surface to, float scale, float ox, float oy)
