@@ -216,6 +216,21 @@ static class SelfTest
             var edge = Go(1, f, (t, i) => Edit(i % 12 < 6 ? 84 : 76, 412));
             Check($"editing at the left margin keeps the same side at {fps} fps",
                 edge.SetEquals(new[] { Act.typing }) && Math.Abs(f.pos.x - seat.x) < 1);
+            bool steady = true;
+            for (int i = 0; i < fps; i++)
+            {
+                f.step(dt, At(500 + i % 3 - 1, 501));
+                steady &= f.Watching && f.anim.act == Act.typing;
+            }
+            Check($"small mouse tremors leave typing uninterrupted at {fps} fps", steady);
+            for (int i = 0; i <= 6; i++) f.step(dt, At(500 + i * 0.4, 500));
+            Check($"a slow mouse departure ends typing at {fps} fps", !f.Watching);
+            f.step(dt, Edit(700, 460));
+            f.step(dt, Edit(700, 460));
+            var click = At(500, 500); click.leftClicks = 1;
+            bool watching = f.Watching;
+            f.step(dt, click);
+            Check($"a click interrupts typing immediately at {fps} fps", watching && !f.Watching && f.cue == Act.leftPaw);
         }
     }
 

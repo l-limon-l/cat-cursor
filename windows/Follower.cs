@@ -62,14 +62,18 @@ sealed class Follower
     public bool Watching { get; private set; }
     public void StopWatching() { watchUntil = 0; Watching = false; }
     bool watchingCaret, watchRight;
-    P2 watchSpot;
+    P2 watchSpot, watchPointer;
     int lineDirection;
+
+    // Measure from the original point so slow mouse travel still cancels typing.
+    public bool NearWatchPointer(P2 p) => Watching && hypot(p.x - watchPointer.x, p.y - watchPointer.y) <= 2;
 
     void Watch(MouseSample m, P2 focus)
     {
         bool start = clock >= watchUntil;
         // Some editors intermittently drop the caret while updating the line.
         // Don't substitute the (possibly distant) mouse between two real samples.
+        if (start) watchPointer = m.p;
         if (start || m.hasCaret && (!watchingCaret || Math.Abs(focus.y - watchSpot.y) > 10 * size))
         {
             watchSpot = focus; watchingCaret = m.hasCaret;
@@ -115,7 +119,8 @@ sealed class Follower
         clock += dt; cooldown -= dt; cue = null;
         var from = last ?? m.p; last = m.p;
         double dx = m.p.x - from.x, moved = hypot(dx, m.p.y - from.y), wasIdle = idle;
-        if (moved > 0.5 || m.Pressed || m.scroll != 0) idle = 0; else idle += dt;
+        bool motion = Watching ? !NearWatchPointer(m.p) : moved > 0.5;
+        if (motion || m.Pressed || m.scroll != 0) idle = 0; else idle += dt;
         if (idle == 0 || m.left || m.right || m.other || m.volume != null) watchUntil = 0;
         else if (m.typed && m.watch is P2 focus) Watch(m, focus);
         bool watching = clock < watchUntil;

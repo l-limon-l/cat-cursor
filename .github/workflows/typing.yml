@@ -56,11 +56,13 @@ jobs:
           <div aria-live="polite" id="messages"></div>
           <div id="live" contenteditable="true"><br></div>
           <button id="send">Send</button>
+          <div role="group" tabindex="0" id="history">Message history</div>
           <script>
           let count = 0;
           setInterval(() => messages.textContent = 'Message ' + ++count, 110);
           live.oninput = () => parent.postMessage('live ' + live.textContent.length, '*');
           send.onfocus = () => parent.postMessage('send', '*');
+          document.getElementById('history').onfocus = () => parent.postMessage('history', '*');
           </script>
           '@ | Set-Content live.html -Encoding UTF8
           $url = ([uri](Resolve-Path test.html).Path).AbsoluteUri
@@ -109,9 +111,14 @@ jobs:
               if ($watching -ne ($name -in 'input','chat')) { $errors++ }
               Start-Sleep -Seconds 2
             }
+            # Keep the mouse well away from the iframe so a mouse fallback
+            # cannot pass a test for following the insertion point.
+            [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point(210, 420)
+            Start-Sleep -Milliseconds 900
             [System.Windows.Forms.SendKeys]::SendWait('{TAB}')
             Start-Sleep -Milliseconds 400
-            $positions = @()
+            $xs = @()
+            $ys = @()
             foreach ($i in 1..54) {
               if ($window.MainWindowHandle -ne [DesktopProbe]::GetForegroundWindow()) { throw 'Browser lost focus in live chat' }
               [System.Windows.Forms.SendKeys]::SendWait('a')
@@ -119,29 +126,36 @@ jobs:
               if (![DesktopProbe]::GetWindowRect($layer, [ref]$r)) { throw 'Missing cat layer' }
               $x = [int](($r.left+$r.right)/2)
               $y = [int]($r.bottom-($r.bottom-$r.top)*58/220)
-              $positions += "($x,$y)"
+              if ($i -gt 8) { $xs += $x; $ys += $y }
             }
-            "Live chat positions $positions"
-            Start-Sleep -Milliseconds 400
+            Start-Sleep -Milliseconds 800
             $window.Refresh()
             if ($window.MainWindowTitle -notlike 'Cat test live 54*') { throw "Chat lost input, got $($window.MainWindowTitle)" }
             Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
             $edit = [System.Windows.Automation.AutomationElement]::FocusedElement
-            "Editor type $($edit.Current.ControlType.ProgrammaticName), bounds $($edit.Current.BoundingRectangle), patterns $($edit.GetSupportedPatterns().ProgrammaticName)"
-            $pattern = $null
-            if ($edit.TryGetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern, [ref]$pattern)) {
-              $ranges = $pattern.GetSelection()
-              if ($ranges.Length) {
-                $caret = $ranges[0]
-                "Selection $($caret.GetBoundingRectangles()), read-only $($caret.GetAttributeValue([System.Windows.Automation.TextPattern]::IsReadOnlyAttribute))"
-                $null = $caret.MoveEndpointByUnit([System.Windows.Automation.Text.TextPatternRangeEndpoint]::Start, [System.Windows.Automation.Text.TextUnit]::Character, -1)
-                "Previous character bounds $($caret.GetBoundingRectangles())"
-              }
+            $box = $edit.Current.BoundingRectangle
+            $horizontal = $xs | Measure-Object -Minimum -Maximum
+            $vertical = $ys | Measure-Object -Minimum -Maximum
+            "Live chat $($edit.Current.ControlType.ProgrammaticName), bounds $box, 54 characters, cat x $($horizontal.Minimum)..$($horizontal.Maximum), y $($vertical.Minimum)..$($vertical.Maximum)"
+            if ($horizontal.Minimum -lt $box.Left-80 -or $horizontal.Maximum -gt $box.Right -or
+                $vertical.Maximum -gt $box.Bottom -or $vertical.Minimum -lt $box.Top-80) { throw 'Cat left the live chat during input' }
+            if ($horizontal.Maximum-$horizontal.Minimum -lt 85) { throw 'Cat did not walk along the chat line' }
+            if (![DesktopProbe]::GetWindowRect($layer, [ref]$r)) { throw 'Missing cat layer' }
+            $y = $r.bottom-($r.bottom-$r.top)*58/220
+            if ($y -gt $box.Top-10 -or $y -lt $box.Top-60) { throw "Cat did not settle above the wrapped lines, y=$y" }
+            foreach ($target in 'send','history') {
+              [System.Windows.Forms.SendKeys]::SendWait('{TAB}')
+              Start-Sleep -Milliseconds 250
+              [System.Windows.Forms.SendKeys]::SendWait('a')
+              Start-Sleep -Milliseconds 780
+              $window.Refresh()
+              if ($window.MainWindowTitle -notlike "Cat test $target*") { throw "Could not focus $target" }
+              if (![DesktopProbe]::GetWindowRect($layer, [ref]$r)) { throw 'Missing cat layer' }
+              $x = ($r.left+$r.right)/2
+              $y = $r.bottom-($r.bottom-$r.top)*58/220
+              "Field $target, cat ($x,$y)"
+              if ([Math]::Abs($x-210) -gt 32 -or [Math]::Abs($y-420) -gt 27) { throw "Still watching on $target" }
             }
-            [System.Windows.Forms.SendKeys]::SendWait('{TAB}')
-            Start-Sleep -Milliseconds 900
-            $window.Refresh()
-            if ($window.MainWindowTitle -notlike 'Cat test send*') { throw 'Cannot leave the live chat' }
             if ($errors) { throw "$errors unexpected typing reactions" }
           } finally {
             foreach ($p in $browser,$app) { if (!$p.HasExited) { $p.Kill() } }

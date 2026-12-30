@@ -445,12 +445,15 @@ sealed class Overlay
                 bool textCursor = false;
                 if (script == null)
                 {
+                    // Don't count a tremor as a key, or let it discard an edit in flight.
+                    if (!m.Pressed && !m.left && !m.right && !m.other && m.scroll == 0 && follower.NearWatchPointer(m.p))
+                        mouseInput = false;
                     if (deaf || locked || mouseInput || m.left || m.right || m.other)
                     {
                         textFocus.Cancel();
                         if (deaf || locked || !model.set.watchTyping) follower.StopWatching();
                     }
-                    else if (textFocus.Poll(window, m.typed, now, out var caret) is bool editing)
+                    else if (textFocus.Poll(window, m.typed, now, out var caret, out bool hasCaret) is bool editing)
                     {
                         textCursor = editing;
                         if (!editing || !model.set.watchTyping) follower.StopWatching();
@@ -459,7 +462,7 @@ sealed class Overlay
                             m.typed = true;
                             var anchor = caret ?? at;
                             if (FullScreen.Display(anchor) is Native.RECT bounds)
-                                m.WatchBeside(new P2(anchor.x / S, -anchor.y / S), new P2(bounds.l / S, -bounds.b / S), new P2(bounds.r / S, -bounds.t / S), k, caret.HasValue);
+                                m.WatchBeside(new P2(anchor.x / S, -anchor.y / S), new P2(bounds.l / S, -bounds.b / S), new P2(bounds.r / S, -bounds.t / S), k, hasCaret);
                         }
                     }
                 }
