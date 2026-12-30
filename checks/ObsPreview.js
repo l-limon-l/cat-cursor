@@ -5,7 +5,10 @@ const { mkdirSync } = require('node:fs');
 const { setTimeout: delay } = require('node:timers/promises');
 function move(x,y) {
   execFileSync('powershell.exe', ['-NoProfile','-Command',
-    'Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Cursor]::Position = New-Object Drawing.Point(' + x + ',' + y + ')']);
+    'Add-Type -AssemblyName System.Windows.Forms; ' +
+    'Add-Type -TypeDefinition \'using System;using System.Runtime.InteropServices;public class WakePointer{[DllImport("user32.dll")]public static extern void mouse_event(uint f,uint x,uint y,uint d,UIntPtr e);}\'; ' +
+    '[System.Windows.Forms.Cursor]::Position = New-Object Drawing.Point(' + x + ',' + y + '); ' +
+    '[WakePointer]::mouse_event(1,1,1,0,[UIntPtr]::Zero)']);
 }
 async function check(){
   mkdirSync("screens",{recursive:true});
@@ -29,7 +32,7 @@ async function check(){
     console.log("source dimensions",size);
     for (let [key,ratio] of [['left',0.22],['right',0.78]]) {
       move(Math.round(size[0]*ratio),Math.round(size[1]*.56));
-      await delay(1700);
+      await delay(1950);
       const stats=await page.evaluate(()=>{
         const c=document.querySelector("canvas");
         const d=c.getContext("2d").getImageData(0,0,c.width,c.height).data;
