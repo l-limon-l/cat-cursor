@@ -131,7 +131,8 @@ sealed class Overlay
     readonly Model model; Thread thread; volatile bool stop;
     readonly ConcurrentQueue<Action> todo = new ConcurrentQueue<Action>();
     public Follower follower; public Yarn yarn;
-    public volatile bool HasYarn;
+    public volatile bool HasYarn, TrayOpen;
+    public IntPtr LayerHandle { get; private set; }
     /// Self-test only: replaces the real mouse, and sees every finished frame.
     public Func<double, MouseSample?> script; public Func<Hearing> hearing = Reach.Now; public Action<double, Surface, Follower> watch; public Action done;
     public Exception failed;
@@ -154,6 +155,15 @@ sealed class Overlay
         using (var win = new Layer(false)) using (var ears = new Ears())
         {
             yarn = new Yarn(); follower = new Follower();
+            LayerHandle = win.Handle;
+            bool paused = false, excluded = false;
+            void ApplyCaptureSetting()
+            {
+                bool hide = model.set.hideInCaptures && Native.CanExcludeFromCapture;
+                // WDA_EXCLUDEFROMCAPTURE. Older Windows versions would draw a black box.
+                if (hide != excluded && Native.SetWindowDisplayAffinity(win.Handle, hide ? 0x11u : 0u)) excluded = hide;
+            }
+            ApplyCaptureSetting();
             Native.GetCursorPos(out var at); double S = Native.Scale(at), before = 0, slow = 1, raise = 0, fade = 1, scripted = 0;
             follower.jump(new P2(at.x / S + 60, -at.y / S + 30)); win.Canvas(8, 8).Clear(); win.Present(at.x, at.y, 0); win.Show(true);
             float? volume = SystemVolume.Read(), said = null; bool busy = false, menu = false, swapped = false, deaf = false; uint lastInput = 0; string pointer = "";
@@ -169,6 +179,26 @@ sealed class Overlay
                 while (todo.TryDequeue(out var job)) job();
                 double now = clock.Elapsed.TotalSeconds, dt = Math.Max(0.001, Math.Min(0.05, now - before)); before = now; slow += dt; raise += dt;
                 if (Native.GetCursorPos(out var spot)) at = spot;       // refused on the permission screen: stay where we were
+                if (slow > 0.2) ApplyCaptureSetting();
+                bool inTray = TrayOpen;
+                if (inTray || paused)
+                {
+                    // The menu and its submenus own the pointer. Discard their clicks
+                    // and keystrokes, including the click that dismisses the menu.
+                    ears.left = ears.right = ears.other = ears.events = 0; ears.scroll = 0;
+                    lastInput = 0;
+                    if (inTray != paused)
+                    {
+                        paused = inTray; win.Show(!paused);
+                        if (paused)
+                        {
+                            yarn.Pause(true, at); SystemPointer.Restore(); pointer = "own";
+                            activity.Reset(); textFocus.Cancel(); follower.StopWatching();
+                        }
+                        else slow = 1;
+                    }
+                    if (inTray) { Thread.Sleep(15); continue; }
+                }
                 var ci = new Native.CURSORINFO { size = System.Runtime.InteropServices.Marshal.SizeOf(typeof(Native.CURSORINFO)) }; bool known = Native.GetCursorInfo(ref ci);
 
                 var window = Native.GetForegroundWindow();
@@ -259,7 +289,7 @@ sealed class Overlay
                 else if (quiet) Thread.Sleep(26);
                 else if (Native.DwmFlush() != 0) Thread.Sleep(15);
             }
-            yarn.Remove();
+            LayerHandle = IntPtr.Zero; yarn.Remove();
         }
     }
 }

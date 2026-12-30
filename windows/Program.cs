@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
@@ -18,10 +17,11 @@ static class Program
     [DllImport("kernel32.dll")] static extern bool AttachConsole(int pid);
 
     [STAThread]
-    static int Main(string[] args)
+    internal static int Main(string[] args)
     {
         string After(string flag) { int i = Array.IndexOf(args, flag); return i >= 0 && i + 1 < args.Length ? args[i + 1] : null; }
         if (After("--guard") is string pid) return Guard(int.Parse(pid));
+        if (args.FirstOrDefault() == "--apply-update") return UpdateInstall.Apply(args);
         bool testing = args.Any(a => a.EndsWith("test") || a == "--sheet" || a == "--icon");
         try
         {
@@ -40,7 +40,7 @@ static class Program
         }
     }
 
-    static int Run(string[] args)
+    internal static int Run(string[] args, Func<ReleaseFeed> check = null, Func<bool> idle = null)
     {
         using (var one = new Mutex(true, Id, out bool first)) using (var show = new EventWaitHandle(false, EventResetMode.AutoReset, Id + ".Show"))
         {
@@ -50,10 +50,16 @@ static class Program
             Process.Start(new ProcessStartInfo(Exe, "--guard " + Process.GetCurrentProcess().Id) { UseShellExecute = false });
             Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false);
             var app = new System.Windows.Application { ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown };
-            var model = new Model(); var overlay = new Overlay(model); tray = new Tray(model, overlay, app);
+            var model = new Model(); var overlay = new Overlay(model); tray = new Tray(model, overlay, app, check, idle);
             model.Toggled += () => { if (model.set.enabled) overlay.Start(); else overlay.Stop(); };
             if (model.set.enabled) overlay.Start();
             if (!args.Contains("--background")) tray.OpenStudio();
+            bool failed = args.Contains("--update-failed");
+            int update = Array.IndexOf(args, failed ? "--update-failed" : "--updated");
+            if (update >= 0 && update + 1 < args.Length) UpdateInstall.Started(args[update + 1], failed);
+            if (failed) tray.Notify(Lang.L("updates.failed"));
+            if (check != null || Environment.GetEnvironmentVariable("CATCURSOR_DIR") == null)
+                tray.Updates.Start(update >= 0);
             app.SessionEnding += (o, e) => { overlay.Stop(); model.Save(); };
             var wait = ThreadPool.RegisterWaitForSingleObject(show, (o, t) => app.Dispatcher.BeginInvoke(new Action(tray.OpenStudio)), null, -1, false);
             app.Run();
@@ -84,15 +90,21 @@ sealed class Tray : NativeWindow, IDisposable
 {
     readonly Model model; readonly Overlay overlay; readonly System.Windows.Application app; readonly NotifyIcon icon; Studio studio; string drawn; IntPtr handle;
 
-    public Tray(Model m, Overlay o, System.Windows.Application a)
+    internal readonly ContextMenuStrip Menu = new ContextMenuStrip();
+    internal readonly Updates Updates;
+    public Tray(Model m, Overlay o, System.Windows.Application a, Func<ReleaseFeed> check = null, Func<bool> idle = null)
     {
         model = m; overlay = o; app = a; CreateHandle(new CreateParams());
         Native.RegisterHotKey(Handle, 1, 0x4000 | 1 | 2 | 4, 'C');       // Ctrl + Alt + Shift + C
-        icon = new NotifyIcon { Text = "Cat Cursor", ContextMenuStrip = new ContextMenuStrip { ImageScalingSize = new Size(28, 28) } };
+        icon = new NotifyIcon { Text = "Cat Cursor", ContextMenuStrip = Menu };
+        Updates = new Updates(model, () => Menu.Visible || studio != null && studio.WindowState != System.Windows.WindowState.Minimized,
+                              Notify, app.Shutdown, check, idle);
         icon.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) OpenStudio(); };
-        icon.ContextMenuStrip.Opening += (s, e) => { Fill(icon.ContextMenuStrip.Items); e.Cancel = false; };
-        Fill(icon.ContextMenuStrip.Items); Draw(); icon.Visible = true; model.Changed += Draw;
+        Menu.Opening += (s, e) => { Fill(); overlay.TrayOpen = true; e.Cancel = false; };
+        Menu.Closed += (s, e) => overlay.TrayOpen = false;
+        Draw(); icon.Visible = true; model.Changed += Draw;
     }
+    public void Notify(string text) => icon.ShowBalloonTip(5000, "Cat Cursor", text, ToolTipIcon.Info);
     protected override void WndProc(ref Message m) { if (m.Msg == 0x312) model.Toggle(!model.set.enabled); base.WndProc(ref m); }
 
     /// The icon follows the chosen style.
@@ -101,17 +113,39 @@ sealed class Tray : NativeWindow, IDisposable
         var s = model.Current; if (drawn == s.Key) return; drawn = s.Key;
         using (var b = Still.Head(s, Math.Max(16, SystemInformation.SmallIconSize.Width))) { var h = b.GetHicon(); icon.Icon = Icon.FromHandle(h); if (handle != IntPtr.Zero) Native.DestroyIcon(handle); handle = h; }
     }
-    void Fill(ToolStripItemCollection l)
+    void Fill()
     {
-        void Add(string t, Action a, bool on = false, string keys = null, bool ok = true) => l.Add(new ToolStripMenuItem(t, null, (s, e) => a()) { Checked = on, ShortcutKeyDisplayString = keys, Enabled = ok });
-        l.Clear();
-        Add(Lang.L(model.set.enabled ? "menu.off" : "menu.on"), () => model.Toggle(!model.set.enabled), false, "Ctrl+Alt+Shift+C"); l.Add(new ToolStripSeparator());
-        var styles = new ToolStripMenuItem(Lang.L("menu.style")); ((ToolStripDropDownMenu)styles.DropDown).ImageScalingSize = new Size(28, 28);
-        foreach (var s in model.All) { string id = s.id; styles.DropDownItems.Add(new ToolStripMenuItem(s.Title.Replace("&", "&&"), Studio.ThumbPicture(s, 56), (o, e) => model.Select(id)) { Checked = id == model.Current.id }); }
-        l.Add(styles);
-        Add(Lang.L(overlay.HasYarn ? "menu.yarnAway" : "menu.yarnThrow"), overlay.ToggleYarn, ok: model.set.enabled);
-        Add(Lang.L("menu.sounds"), () => { model.set.sounds = !model.set.sounds; model.SaveSoon(); model.Sound(Act.meow); }, model.set.sounds); l.Add(new ToolStripSeparator());
-        Add(Lang.L("menu.customize"), OpenStudio); Add(Lang.L("menu.quit"), app.Shutdown);
+        var items = Menu.Items;
+        while (items.Count > 0) items[0].Dispose();
+        var ui = new TrayMenu(); ui.Format(Menu);
+        var power = ui.Item(Lang.L(model.set.enabled ? "menu.off" : "menu.on"), () => model.Toggle(!model.set.enabled));
+        power.ShortcutKeyDisplayString = "Ctrl+Alt+Shift+C";
+        items.Add(power); items.Add(new ToolStripSeparator());
+        var styles = ui.Item(Lang.L("menu.style"));
+        ui.Format((ToolStripDropDownMenu)styles.DropDown, true);
+        foreach (var s in model.All)
+        {
+            var item = ui.Item(s.Title, () => model.Select(s.id), s.id == model.Current.id);
+            // Defer GPU thumbnails until the style submenu is actually used.
+            styles.DropDownOpening += (sender, e) => { if (item.Image == null) item.Image = Studio.ThumbPicture(s, 56); };
+            item.Disposed += (sender, e) => item.Image?.Dispose();
+            styles.DropDownItems.Add(item);
+        }
+        items.Add(styles);
+        var yarn = ui.Item(Lang.L(overlay.HasYarn ? "menu.yarnAway" : "menu.yarnThrow"), overlay.ToggleYarn);
+        yarn.Enabled = model.set.enabled; items.Add(yarn);
+        items.Add(ui.Item(Lang.L("menu.sounds"), () => { model.set.sounds = !model.set.sounds; model.SaveSoon(); model.Sound(Act.meow); }, model.set.sounds));
+        items.Add(new ToolStripSeparator());
+        items.Add(ui.Item(Lang.L("menu.customize"), OpenStudio));
+        var updates = ui.Item(Lang.L("menu.updates"));
+        ui.Format((ToolStripDropDownMenu)updates.DropDown);
+        var version = ui.Item("Cat Cursor " + ReleaseFeed.Current.ToString(3)); version.Enabled = false;
+        updates.DropDownItems.Add(version);
+        var action = ui.Item(Updates.Command, Updates.Manual); action.Enabled = !Updates.Working;
+        updates.DropDownItems.Add(action);
+        updates.DropDownItems.Add(ui.Item(Lang.L("updates.auto"), Updates.Toggle, model.set.autoUpdates));
+        items.Add(updates);
+        items.Add(new ToolStripSeparator()); items.Add(ui.Item(Lang.L("menu.quit"), app.Shutdown));
     }
     public void OpenStudio()
     {
@@ -119,5 +153,11 @@ sealed class Tray : NativeWindow, IDisposable
         if (studio.WindowState == System.Windows.WindowState.Minimized) studio.WindowState = System.Windows.WindowState.Normal;
         studio.Show(); studio.Activate();
     }
-    public void Dispose() { Native.UnregisterHotKey(Handle, 1); icon.Visible = false; icon.Dispose(); DestroyHandle(); }
+    public void Dispose()
+    {
+        Updates.Dispose(); overlay.TrayOpen = false; model.Changed -= Draw;
+        Native.UnregisterHotKey(Handle, 1); icon.Visible = false; icon.Dispose(); Menu.Dispose();
+        if (handle != IntPtr.Zero) Native.DestroyIcon(handle);
+        DestroyHandle();
+    }
 }

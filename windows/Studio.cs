@@ -378,6 +378,8 @@ sealed class Studio : Window
         dot = Check(L("cursor.dot"), () => c.showDot, v => { c.showDot = v; model.SaveSoon(); Fill(); }); dot.IsEnabled = c.hidePointer;
         MarkerTiles();
         Check(L("cursor.typing"), () => c.watchTyping, v => { c.watchTyping = v; model.SaveSoon(); }); Check(L("cursor.naps"), () => c.naps, v => { c.naps = v; model.SaveSoon(); }); Line();
+        Check(L("cursor.capture"), () => c.hideInCaptures, v => { c.hideInCaptures = v; model.SaveSoon(); }).IsEnabled = Native.CanExcludeFromCapture;
+        Note(L(Native.CanExcludeFromCapture ? "cursor.captureNote" : "cursor.captureOS")); Line();
         Head(L("cursor.corner"));
         Check(L("cursor.cornerCapture"), () => c.cornerCapture, v => { c.cornerCapture = v; model.SaveSoon(); });
         Check(L("cursor.cornerIdle"), () => c.cornerIdle, v => { c.cornerIdle = v; model.SaveSoon(); }); Line();

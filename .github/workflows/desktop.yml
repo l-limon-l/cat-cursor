@@ -1,0 +1,66 @@
+name: Tray and portable updates
+on:
+  push:
+    branches: [main, windows]
+    paths: ['windows/**', '.github/checks/Desktop.cs', '.github/workflows/desktop.yml']
+permissions:
+  contents: read
+jobs:
+  desktop:
+    runs-on: windows-latest
+    timeout-minutes: 6
+    defaults: { run: { shell: pwsh } }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the app, the old install and a broken upgrade
+        run: |
+          dotnet build windows -c Release -o current -nologo -v q
+          if ($LASTEXITCODE) { exit 1 }
+          Copy-Item .github/checks/Desktop.cs windows
+          dotnet build windows -c Release -o fixture -p:StartupObject=DesktopCheck -p:Version=0.1.0 -nologo -v q
+          if ($LASTEXITCODE) { exit 1 }
+          dotnet build windows -c Release -o broken -p:StartupObject=DesktopCheck -p:Version=8.0.0 -nologo -v q
+      - name: Update a portable installation and roll back a failed start
+        run: |
+          foreach ($build in 'current','broken') {
+            $target = "$pwd\$build test"
+            Copy-Item fixture $target -Recurse
+            $env:CATCURSOR_DIR = "$target\settings"
+            New-Item $env:CATCURSOR_DIR -ItemType Directory | Out-Null
+            '{"enabled":false,"selected":"marmalade","hideInCaptures":true}' | Set-Content "$env:CATCURSOR_DIR\settings.json" -Encoding ascii
+            $app = "$target\Cat Cursor.exe"
+            $zip = "$env:CATCURSOR_DIR\package.zip"
+            $new = "$pwd\$build\Cat Cursor.exe"
+            $version = [Reflection.AssemblyName]::GetAssemblyName($new).Version.ToString(3)
+            Compress-Archive -Path $new,"$new.config" -DestinationPath $zip
+            $asset = @{ name='Cat-Cursor-Windows.zip'; size=(Get-Item $zip).Length; digest='sha256:'+(Get-FileHash $zip).Hash; browser_download_url="https://github.com/l-limon-l/cat-cursor/releases/download/v$version/Cat-Cursor-Windows.zip" }
+            @{tag_name="v$version";draft=$false;prerelease=$false;assets=@($asset)} | ConvertTo-Json -Depth 5 | Set-Content "$env:CATCURSOR_DIR\release.json" -Encoding utf8NoBOM
+            $expected = if ($build -eq 'current') { (Get-FileHash $new).Hash } else { (Get-FileHash $app).Hash }
+            $p = Start-Process $app -ArgumentList '--fixture' -PassThru
+            try {
+              if (!$p.WaitForExit(55000)) { throw 'Original app never finished the update handoff' }
+              Start-Sleep 7
+              $running = @(Get-Process 'Cat Cursor' | Where-Object Path -eq $app)
+              $config = Get-Content "$env:CATCURSOR_DIR\settings.json" -Raw | ConvertFrom-Json
+              if ((Get-FileHash $app).Hash -ne $expected -or $running.Count -ne 2 -or (Get-ChildItem "$target\.CatCursor-*" -Force)) { Get-ChildItem $target -Force; throw 'Update, rollback or cleanup failed' }
+              if (!$config.hideInCaptures -or $config.selected -ne 'marmalade') { throw 'Settings lost' }
+              "PASS $build fixture, automatic restart and settings"
+            } finally {
+              Get-Process 'Cat Cursor' -ErrorAction SilentlyContinue | Where-Object Path -eq $app | Stop-Process -Force
+              Start-Sleep 1
+            }
+          }
+      - name: Inspect screenshots, the tray and nested menus
+        if: always()
+        run: |
+          mkdir shots | Out-Null
+          $env:CATCURSOR_DIR = "$pwd\settings"
+          $p = Start-Process "fixture/Cat Cursor.exe" -WorkingDirectory "$pwd\shots" -ArgumentList '--desktop' -PassThru
+          if (!$p.WaitForExit(100000)) { $p.Kill(); throw 'Menu test hung' }
+          Get-Content shots/checks.txt
+          exit $p.ExitCode
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: desktop
+          path: shots
