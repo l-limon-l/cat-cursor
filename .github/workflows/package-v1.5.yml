@@ -22,15 +22,27 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
   mac:
-    if: github.repository == 'l-limon-l/cat-cursor' && github.event.created
-    runs-on: macos-15
+    if: github.repository == 'l-limon-l/cat-cursor'
+    runs-on: macos-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
           ref: 7434036e3c052ccaf37d53b7385fd691ba8b3a59
           persist-credentials: false
-      - run: ./build.sh --no-install
+      - name: Build for both Apple Silicon and Intel
+        run: |
+          if swift -e 'import Metal; import Darwin; exit(MTLCreateSystemDefaultDevice() == nil ? 1 : 0)'; then
+            ./build.sh --no-install
+          else
+            # Headless runners cannot render the unchanged app icon. Extract only the icon from the verified previous release.
+            curl -fsSL --retry 2 https://github.com/brocketdesign/cat-cursor/releases/download/v1.4/Cat-Cursor.zip -o previous.zip
+            echo '6a2e7f67fce592f6a9c1d1f532e0e3a5b770b9e38bbb9c7f2e639f5d59287107  previous.zip' | shasum -a 256 -c -
+            unzip -p previous.zip 'Cat Cursor.app/Contents/Resources/Cat.icns' > Cat.icns
+            test -s Cat.icns
+            awk '/^for s in 16 / {skip=1} /^cat > .*Info.plist/ {skip=0; print "cp Cat.icns \"$APP/Contents/Resources/Cat.icns\""} !skip' build.sh > package.sh
+            zsh package.sh --no-install
+          fi
       - run: |
           codesign --verify --deep --strict "build/Cat Cursor.app"
           lipo -verify_arch arm64 x86_64 "build/Cat Cursor.app/Contents/MacOS/CatCursor"
@@ -50,6 +62,9 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: mac
-      - run: gh release upload v1.5 Cat-Cursor.zip --repo l-limon-l/cat-cursor
+      - run: |
+          if ! gh release view v1.5 --repo l-limon-l/cat-cursor --json assets -q '.assets[].name' | grep -Fxq Cat-Cursor.zip; then
+            gh release upload v1.5 Cat-Cursor.zip --repo l-limon-l/cat-cursor
+          fi
         env:
           GH_TOKEN: ${{ github.token }}
