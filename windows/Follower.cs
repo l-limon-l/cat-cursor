@@ -53,8 +53,12 @@ sealed class Follower
     public double shrink = 1, idle, gap;
     public Act? cue;                    // set for the one frame where a move with a sound begins
     P2? last, trail, downAt;            // trail: dragged behind the pointer like a leash, so the cat faces where it is going
-    double velocity, scrollIdle = 9, dirX, runX, runStart, clock, cooldown, nextStretch = 14;
+    double velocity, scrollIdle = 9, dirX, runX, runY, runStart, clock, cooldown, nextStretch = 14;
     float wanted = -2.3f; bool dragging, resting;
+    float approach;
+    float? offsetHeading;
+    double settling, strideSpeed;
+    bool pursuing;
     readonly List<(double at, double speed)> reversals = new List<(double, double)>();
 
     double speedLimit, watchUntil, scrollAmount;
@@ -108,8 +112,9 @@ sealed class Follower
         if (resting != corner.HasValue)
         {
             resting = corner.HasValue; last = downAt = null; trail = pos; dragging = false; pendingTap = nextTap = null;
-            reversals.Clear(); dirX = runX = idle = calm = watchUntil = 0; scrollIdle = 9;
-            speedLimit = velocity = 0;
+            reversals.Clear(); dirX = runX = runY = idle = calm = watchUntil = 0; scrollIdle = 9;
+            speedLimit = velocity = strideSpeed = settling = 0;
+            pursuing = false; offsetHeading = null;
             routine.Reset();
             if (!resting) anim.play(Act.idle);
         }
@@ -118,8 +123,9 @@ sealed class Follower
         bool arriving = resting && routine.Approaching;
         clock += dt; cooldown -= dt; cue = null;
         var from = last ?? m.p; last = m.p;
-        double dx = m.p.x - from.x, moved = hypot(dx, m.p.y - from.y), wasIdle = idle;
-        bool motion = Watching ? !NearWatchPointer(m.p) : moved > 0.5;
+        double dx = m.p.x - from.x, dy = m.p.y - from.y, moved = hypot(dx, dy), wasIdle = idle;
+        // Slow travel can be less than half a point per frame at high DPI.
+        bool motion = Watching ? !NearWatchPointer(m.p) : moved > 0.001;
         if (motion || m.Pressed || m.scroll != 0) idle = 0; else idle += dt;
         if (idle == 0 || m.left || m.right || m.other || m.volume != null) watchUntil = 0;
         else if (m.typed && m.watch is P2 focus) Watch(m, focus);
@@ -161,26 +167,32 @@ sealed class Follower
         {
             pendingTap = nextTap; tapSpot = nextSpot; nextTap = null;
         }
-        bool strike = !dragging && !resting && !watching && !roam && (pendingTap.HasValue || tapping && anim.t < 0.3f);
+        // Hold a planted paw only while the pointer stays on the press. Right
+        // and middle holds have no drag state to bring the cat along otherwise.
+        bool onPress = hypot(m.p.x - tapSpot.x, m.p.y - tapSpot.y) <= 6;
+        bool strike = !dragging && !resting && !watching && !roam && (pendingTap.HasValue || tapping && anim.t < (onPress ? 0.3f : 0.23f));
         if (strike) m.p = tapSpot;
         Contact = null;
 
         // Shake: several quick left-right reversals. Speed tells petting from shaking.
-        if (m.Pressed)
+        if (m.Pressed || resting || watching || m.left || m.right || m.other)
         {
             // Moving between two menu buttons isn't a request for petting.
-            reversals.Clear(); runX = dirX = 0;
+            reversals.Clear(); runX = runY = dirX = 0;
         }
-        else if (!resting && dx != 0)
+        else
         {
             if (dx * dirX < 0)
             {
-                if (Math.Abs(runX) > 450) reversals.Clear(); // crossing the display is not a shake
+                // A circle or a zig-zag across the desktop can reverse x just
+                // as often as a shake. Look for short, horizontal strokes.
+                if (Math.Abs(runX) > 450 || runY > 3 + 0.30 * Math.Abs(runX)) reversals.Clear();
                 else if (Math.Abs(runX) > 14 && clock - runStart < 0.6) reversals.Add((clock, Math.Abs(runX) / Math.Max(0.01, clock - runStart)));
-                runX = 0; runStart = clock;
+                runX = runY = 0; runStart = clock;
             }
             if (runX == 0) runStart = clock - dt;
-            runX += dx; dirX = dx;
+            runX += dx; runY += Math.Abs(dy);
+            if (dx != 0) dirX = dx;
         }
         reversals.RemoveAll(r => clock - r.at > 1.3);
         Act? shake = null;
@@ -188,7 +200,7 @@ sealed class Follower
 
         // Keep the pointer clear, then close the gap only for a tap or drag.
         P2 to = new P2(m.p.x - pos.x, m.p.y - pos.y); double dist = hypot(to.x, to.y);
-        var tail = trail ?? m.p; double px = m.p.x - tail.x, py = m.p.y - tail.y, leash = hypot(px, py), reachLeash = 12 * k;
+        var tail = trail ?? m.p; double px = m.p.x - tail.x, py = m.p.y - tail.y, leash = hypot(px, py), reachLeash = 18 * k;
         trail = leash > reachLeash
             ? new P2(m.p.x - px / leash * reachLeash, m.p.y - py / leash * reachLeash) : tail;
         // When chasing, the cat faces its own path, including the camera's foreshortening.
@@ -196,7 +208,13 @@ sealed class Follower
         if (!watching || dist < 1.2 * k) lineDirection = 0;
         bool alongLine = lineDirection != 0;
         bool direct = resting || watching || roam;
-        bool chasing = alongLine || dist > (direct ? 9 : 64) * k;
+        bool follow = !direct && !strike && !dragging;
+        // Do not switch between steering by the mouse and by the path every
+        // time a sample crosses the same distance threshold.
+        pursuing = follow && dist > (pursuing ? 68 : 92) * k;
+        bool chasing = follow ? pursuing : alongLine || dist > (direct ? 9 : 64) * k;
+        bool settlingIn = follow && !chasing && idle > 0.16 && act != Act.purr && act != Act.fall;
+        if (!settlingIn) settling = 0;
         if (roam) wanted = outing < 2.4 ? (roamDir > 0 ? -0.05f : -PI + 0.05f) : (roamDir > 0 ? -2.35f : -0.8f);
         else if (cornerAct == Act.scoot) wanted = -0.05f;
         else if (chasing) wanted = Rig.GroundHeading(to.x, to.y + (direct ? 0 : 1));
@@ -208,29 +226,53 @@ sealed class Follower
             // Keep the approach side throughout the swing.
             wanted = cos(wanted) < 0 ? -PI + 0.58f : -0.58f;
         }
-        else
+        else if (settlingIn)
         {
-            if (m.edgeFacing != 0 && idle > 0.12) wanted = m.edgeFacing > 0 ? -0.52f : -PI + 0.52f;
-            else if (leash > reachLeash && moved > 0) wanted = Rig.GroundHeading(px, py);
-            else if (idle > 0.35 && !m.left && act != Act.fall && act != Act.purr) wanted = cos(wanted) <= 0 ? -2.35f : -0.8f;
+            // Ease towards the viewer from the actual arrival angle. A
+            // straight approach can end face-on, diagonals keep their tilt.
+            if (settling == 0) approach = anim.heading;
+            settling += dt;
+            trail = m.p;
+            float side = cos(approach);
+            float pose = -PI / 2 + 0.78f * side + (side < 0 ? -0.55f : 0.55f) * max(0, sin(approach));
+            if (m.edgeFacing != 0) pose = m.edgeFacing > 0 ? -0.52f : -PI + 0.52f;
+            wanted = wrapAngle(approach + wrapAngle(pose - approach) * smooth((float)(settling / 0.56)));
         }
+        else if (leash > reachLeash && moved > 0) wanted = Rig.GroundHeading(px, py);
         bool locked = !strike && !resting && !watching && (act == Act.fall || act == Act.purr) && !anim.finished;
         if (!locked)
         {
             float turn = wrapAngle(wanted - anim.heading);
             // Turn around through the front, so the face stays in view.
             if (!chasing && abs(turn) > 2.2f && sin(wanted) < 0.4f && sin(anim.heading + turn / 2) > 0.1f) turn -= turn > 0 ? 2 * PI : -2 * PI;
-            float maxTurn = (float)dt * (arriving ? 6 : 18), now = clamp(turn * (float)(1 - Math.Exp(-23 * dt)), -maxTurn, maxTurn);
+            bool near = follow && !chasing;
+            float maxTurn = (float)dt * (arriving ? 6 : near ? 8 : 18);
+            float now = clamp(turn * (float)(1 - Math.Exp(-(near ? 14 : 23) * dt)), -maxTurn, maxTurn);
             anim.heading = wrapAngle(anim.heading + now);
             anim.turnRate += (now / (float)dt - anim.turnRate) * (float)(1 - Math.Exp(-20 * dt));
         }
         else anim.turnRate = 0;
-        float reach = strike ? 38 : dragging ? 33 : 54;
+        float reach = strike ? 38 : dragging ? 33 : 60;
         var g = Rig.ProjectGround(cos(anim.heading) * reach, sin(anim.heading) * reach);
-        double ex = direct ? to.x : to.x - g.x * k, ey = direct ? to.y : to.y - (g.y * k - 1), err = hypot(ex, ey), speed = 0;
+        var offset = g;
+        if (follow)
+        {
+            // Turning the body must not yank the feet to the opposite side
+            // of a slowly moving mouse. Spend only part of its travel on
+            // changing sides. Ease into place once the mouse stops.
+            float angle = offsetHeading ?? anim.heading;
+            float change = wrapAngle(anim.heading - angle);
+            float limit = (float)(chasing ? 18 * dt : settlingIn ? 2.8 * dt : 0.65 * moved / (k * reach));
+            angle = wrapAngle(angle + clamp(change, -limit, limit));
+            offsetHeading = angle;
+            offset = Rig.ProjectGround(cos(angle) * reach, sin(angle) * reach);
+            offset.y += 20 * min(0, sin(angle));
+        }
+        else offsetHeading = null;
+        double ex = direct ? to.x : to.x - offset.x * k, ey = direct ? to.y : to.y - (offset.y * k - 1), err = hypot(ex, ey), speed = 0;
         gap = dist;
-        // Busy spinning or purring: stay put, but glide along if the pointer leaves.
-        double pullIn = locked ? Math.Max(0, 1 - 90 / Math.Max(err, 1)) : 1;
+        // A deliberate spin can slow a chase, but must not pin it in place.
+        double pullIn = locked ? 0.72 : 1;
         // Accelerate into a run, cap long jumps, and brake before the paws reach the pointer.
         // Leaving the pointer is a deliberate trip. Ease in from rest even
         // if a game has just recentered a rapidly moving pointer.
@@ -276,14 +318,29 @@ sealed class Follower
         }
         double unit = speed / k;
         double groundSpeed = Rig.GroundDistance(pos.x - before.x, pos.y - before.y) / (k * dt);
+        double strideTravel = groundSpeed;
+        if (follow && !chasing)
+        {
+            // Paws plant along the local forward axis. A side step around
+            // the mouse shouldn't lengthen the forward stride.
+            var ground = Rig.GroundHeading(pos.x - before.x, pos.y - before.y);
+            strideTravel *= Math.Max(0.35, abs(cos(ground - anim.heading)));
+        }
         double push = (unit - velocity) * (1 - Math.Exp(-9 * dt)); velocity += push;
         anim.push = clamp((float)(push / dt) / 2200, -1, 1);
 
         // Pick the move, most urgent first.
         if (m.scroll != 0) scrollAmount = m.scroll;
         scrollIdle = m.scroll != 0 ? 0 : scrollIdle + dt;
-        bool moving = alongLine || unit > (act == Act.walk || act == Act.run ? 9 : 17) || err > 9 * k;
-        Act stride = groundSpeed > (act == Act.run ? 135 : 175) ? Act.run : Act.walk;
+        bool stepping = act == Act.walk || act == Act.run;
+        bool moving = alongLine || unit > (stepping ? 9 : 17) || err > 9 * k ||
+            (follow && (motion || stepping && idle < 0.12) && unit > 1);
+        // Select a gait from several samples. Still drive the phase from
+        // actual travel so a planted foot doesn't slip on uneven frames.
+        strideSpeed += (groundSpeed - strideSpeed) * (1 - Math.Exp(-10 * dt));
+        bool running = follow ? strideSpeed > (act == Act.run ? 125 : 195) && (idle < 0.12 || groundSpeed > 50)
+                              : groundSpeed > (act == Act.run ? 135 : 175);
+        Act stride = running ? Act.run : Act.walk;
         void Hit(Act a) { anim.play(a, true); cue = a; }
         if (resting)
         {
@@ -312,7 +369,7 @@ sealed class Follower
             anim.loudness = v; bool again = act == Act.meow; Hit(Act.meow);
             if (again) anim.step(0.13f);        // already talking: skip the pop-in
         }
-        else if (act.Duration() != null && !anim.finished && !(moving && (act == Act.stretch || act == Act.wake) && dist > 70 * k)) { }
+        else if (act.Duration() != null && !anim.finished && !(moving && (tapping || (act == Act.stretch || act == Act.wake) && dist > 70 * k))) { }
         else if (act == Act.roll && anim.t < anim.rollDuration) { }    // finish on the paws
         else if (m.scroll != 0 || act == Act.roll && scrollIdle < 0.14)
         {
@@ -337,8 +394,8 @@ sealed class Follower
         else if (idle > 6) { if (idle > nextStretch) { nextStretch = idle + random(14, 24); anim.play(Act.stretch, true); } else anim.play(Act.sit); }
         else anim.play(Act.idle);
 
-        anim.held = !nextTap.HasValue && (anim.act == Act.leftPaw ? m.left : anim.act == Act.rightPaw ? m.right : anim.act == Act.bothPaws && m.other);
-        anim.Travel((float)groundSpeed);
+        anim.held = onPress && !nextTap.HasValue && (anim.act == Act.leftPaw ? m.left : anim.act == Act.rightPaw ? m.right : anim.act == Act.bothPaws && m.other);
+        anim.Travel((float)strideTravel);
         anim.step((float)dt);
         if (strike && !pendingTap.HasValue && anim.t >= 0.09f && anim.t < 0.3f)
         {
@@ -351,5 +408,5 @@ sealed class Follower
             if (weight >= 0.99f) Contact = tapSpot;
         }
     }
-    public void jump(P2 p) { pos = p; last = p; trail = null; speedLimit = 0; }
+    public void jump(P2 p) { pos = p; last = p; trail = null; speedLimit = strideSpeed = settling = 0; pursuing = false; offsetHeading = null; }
 }

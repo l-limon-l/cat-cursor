@@ -167,6 +167,70 @@ static class SelfTest
         Check("small edits and missing caret samples stay seated", acts.SetEquals(new[] { Act.typing }) && M.hypot(cat.pos.x - seat.x, cat.pos.y - seat.y) < 1);
     }
 
+    static void FollowTest()
+    {
+        foreach (int fps in new[] { 30, 60, 144 })
+        {
+            double dt = 1.0 / fps;
+            foreach (bool right in new[] { true, false })
+            {
+                var cat = Fresh();
+                bool hit = false, followed = true;
+                for (int i = 0; i < 3 * fps; i++)
+                {
+                    var m = At(500 + i * dt * 110, 500);
+                    m.right = right; m.other = !right;
+                    if (i == 0) { if (right) m.rightClicks++; else m.otherClicks++; }
+                    cat.step(dt, m);
+                    hit |= cat.Contact is P2 p && p.x == 500 && p.y == 500;
+                    if (i >= fps) followed &= m.p.x - cat.pos.x < 65 && (cat.anim.act == Act.walk || cat.anim.act == Act.run);
+                }
+                Check($"follows after a held {(right ? "right" : "middle")} tap at {fps} fps", hit && followed);
+            }
+            var f = Fresh();
+            bool moving = true, forward = true;
+            for (int i = 0; i < 9 * fps; ++i)
+            {
+                double x = f.pos.x;
+                f.step(dt, At(500 + i * 0.38, 500));
+                forward &= f.pos.x >= x - 0.01;
+                if (i > fps) moving &= f.anim.act == Act.walk && f.idle == 0 && !f.Roaming;
+            }
+            Check($"subpixel travel never becomes idle at {fps} fps", moving && forward);
+            f = Fresh();
+            bool circle = true;
+            for (int i = 0; i < fps * 4; ++i)
+            {
+                var before = f.pos;
+                double angle = 13 * i * dt;
+                f.step(dt, At(500 + 80 * Math.Sin(angle), 420 + 80 * Math.Cos(angle)));
+                if (i >= fps) circle &= f.anim.act == Act.run && M.hypot(f.pos.x - before.x, f.pos.y - before.y) > 10 * dt;
+            }
+            Check($"circles never pin the cat or trigger a shake at {fps} fps", circle);
+            f = Fresh();
+            int changes = 0;
+            for (int i = 0; i < fps * 4; ++i)
+            {
+                var prev = f.anim.act;
+                f.step(dt, At(500 + 14 * Math.Floor(i * dt * 8), 500));
+                if (i >= fps && prev != f.anim.act) changes++;
+            }
+            Check($"bursty samples keep a steady gait at {fps} fps", changes <= 2, changes);
+            var angles = new HashSet<int>();
+            bool spaced = true;
+            foreach (double angle in new[] { 0, -0.6, -1.57, -2.54, -3.14 })
+            {
+                f = Fresh();
+                for (int i = 0; i < fps * 3; i++)
+                    f.step(dt, At(500 + Math.Cos(angle) * 360, 500 + Math.Sin(angle) * 360));
+                angles.Add((int)Math.Round(f.anim.heading * 10));
+                spaced &= f.gap > 32 && f.gap < 45 && f.anim.act == Act.idle;
+            }
+            Check($"arrivals include a front view and varied diagonals at {fps} fps",
+                spaced && angles.Contains(-16) && angles.Count >= 5, string.Join(", ", angles));
+        }
+    }
+
     static void TypingTest()
     {
         // A stationary mouse and a moving chat caret. A mix of narrow and wide characters
@@ -556,9 +620,9 @@ static class SelfTest
 
     public static bool Logic(string path)
     {
-        FullScreenTest(); MotionTest(); TypingTest(); EdgeTest(); MenuInputTest(); PointerTest(); PowersTest(); UpdatesTest();
+        FullScreenTest(); MotionTest(); FollowTest(); TypingTest(); EdgeTest(); MenuInputTest(); PointerTest(); PowersTest(); UpdatesTest();
         var f = Fresh(); Check("settles to idle", f.anim.act == Act.idle, f.anim.act);
-        Check("rests near the pointer with a gap", f.gap > 26 && f.gap < 39, f.gap);
+        Check("rests near the pointer with a gap", f.gap > 32 && f.gap < 45, f.gap);
         foreach (var (n, x, y) in new[] { ("right", 900.0, 500.0), ("left", 100, 500), ("up", 500, 900), ("down", 500, 100) }) { f = Fresh(); var r = Go(0.6, f, (t, i) => At(x, y)); Check("runs " + n, r.Contains(Act.run)); Check("catches up " + n, M.hypot(f.pos.x - x, f.pos.y - y) < 45, f.gap); }
         foreach (var (n, a) in new[] { ("right", 0f), ("left", M.PI), ("up", M.PI / 2), ("down", -M.PI / 2) }) foreach (var v in new[] { 60.0, 150, 400 })
             { f = Fresh(); Go(1, f, (t, i) => At(500 + Math.Cos(a) * v * t, 500 + Math.Sin(a) * v * t)); Check($"faces {n} when going {n} at {v}", M.abs(M.wrapAngle(f.anim.heading - a)) < 0.3f, f.anim.heading); }

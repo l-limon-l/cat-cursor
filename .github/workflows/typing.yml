@@ -106,7 +106,7 @@ jobs:
               $x = ($r.left+$r.right)/2
               $y = $r.bottom-($r.bottom-$r.top)*58/220
               $mouse = [System.Windows.Forms.Cursor]::Position
-              $watching = [Math]::Abs($x-$mouse.X) -gt 32 -or [Math]::Abs($y-$mouse.Y) -gt 27
+              $watching = [Math]::Sqrt(($x-$mouse.X)*($x-$mouse.X)+($y-$mouse.Y)*($y-$mouse.Y)) -gt 48
               "Field $name, cat ($x,$y), pointer $mouse visible $([DesktopProbe]::Visible()), watching $watching"
               if ($watching -ne ($name -in 'input','chat')) { $errors++ }
               Start-Sleep -Seconds 2
@@ -154,7 +154,7 @@ jobs:
               $x = ($r.left+$r.right)/2
               $y = $r.bottom-($r.bottom-$r.top)*58/220
               "Field $target, cat ($x,$y)"
-              if ([Math]::Abs($x-210) -gt 32 -or [Math]::Abs($y-420) -gt 27) { throw "Still watching on $target" }
+              if ([Math]::Sqrt(($x-210)*($x-210)+($y-420)*($y-420)) -gt 48) { throw "Still watching on $target" }
             }
             if ($errors) { throw "$errors unexpected typing reactions" }
           } finally {
