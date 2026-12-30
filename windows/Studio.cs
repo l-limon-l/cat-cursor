@@ -97,7 +97,10 @@ sealed class Studio : Window
         var top = new Grid { Height = 326 }; top.Children.Add(view); top.Children.Add(corner);
         var wrap = new Rows { Margin = new Thickness(0, 12, 0, 0) };
         foreach (Act a in Enum.GetValues(typeof(Act))) { var b = Pill("move." + a, () => { Play(a); model.Sound(a); }); b.Margin = new Thickness(3); moves[a] = b; wrap.Children.Add(b); }
-        var left = new StackPanel(); left.Children.Add(top); left.Children.Add(wrap);
+        var left = new DockPanel();
+        DockPanel.SetDock(top, Dock.Top); left.Children.Add(top);
+        left.Children.Add(new ScrollViewer { Content = wrap, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                                             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled });
 
         // Style and cursor settings
         var row = new UniformGrid { Rows = 1, Margin = new Thickness(-3, 0, -3, 8) };

@@ -510,7 +510,8 @@ sealed class Overlay
                 else if (Obs.Requested) Obs.Capture(model.set.obsDisplay, window, trail, yarn.Layer, win);
 
                 // Napping costs next to nothing: drop the frame rate when little is happening.
-                bool quiet = follower.idle > 1.5 && M.hypot(follower.pos.x - was.x, follower.pos.y - was.y) < 0.05 && !yarn.Moving && follower.anim.act != Act.play && !follower.Watching;
+                bool quiet = follower.idle > 1.5 && M.hypot(follower.pos.x - was.x, follower.pos.y - was.y) < 0.05 &&
+                    !yarn.Moving && follower.anim.act != Act.play && !follower.anim.act.IsTrick() && !follower.Watching;
                 if (script != null) Thread.Sleep(8);
                 else if (follower.anim.act == Act.sleep && (rest || follower.idle > 45) || fade < 0.01) Thread.Sleep(55);
                 else if (quiet) Thread.Sleep(26);

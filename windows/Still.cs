@@ -182,6 +182,10 @@ static class Sticker
             case Act.fall: rot = t < 0.8 ? t / 0.8 * 4 * Math.PI : Math.PI * 0.5 * left * Math.Min(1, Math.Max(0, (2.6 - t) * 3)); y = t < 0.8 ? 8 : 0; break;
             case Act.purr: rot = Math.Sin(T * 12) * 0.12; x = Math.Sin(T * 40) * 0.8; break;
             case Act.roll: rot = a.rollAngle * left; y = a.rollLift; break;
+            case Act.belly: rot = a.pose.rollX; y = 25 * (1 - Math.Cos(rot)); break;
+            case Act.groom: rot = a.pose.headRoll; sy = 1 - a.pose.mouth * 0.12; break;
+            case Act.knead: rot = a.pose.headRoll; sy = 1 - Math.Abs(rot); break;
+            case Act.pounce: y = a.pose.lift; rot = a.pose.hip.y * 0.025; sy = 0.8 + a.pose.chest.z / 170; break;
             case Act.typing: rot = Math.Sin(t * 3.2) * 0.11; sy = 1 - a.typingBeat * 0.1; sx = 2 - sy; break;
             case Act.sleep: { double k = Math.Min(1, t * 2); sy = 1 - 0.28 * k + Math.Sin(T * 1.6) * 0.03; sx = 1 + 0.14 * k; break; }
             case Act.meow: sy = 1 + Math.Sin(Math.Min(1, t) * Math.PI) * 0.14; sx = 2 - sy; break;

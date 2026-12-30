@@ -11,8 +11,35 @@ static class Demo
     const double Dt = 1.0 / Fps;
     static readonly Color Background = Style.Rgb("1D2639");
 
+    static void Idle()
+    {
+        Directory.CreateDirectory("idle");
+        var cats = Acts.Tricks.Select(_ => new Animator()).ToArray();
+        float[] facing = { -0.58f, -2.25f, -1.46f, -2.55f };
+        using (var scene = new Bitmap(960, 198))
+        using (var layer = new Surface(240, 198))
+        using (var g = Graphics.FromImage(scene))
+        {
+            for (int n = 0; n < Fps * 4; n++)
+            {
+                g.Clear(Background);
+                for (int j = 0; j < cats.Length; j++)
+                {
+                    var a = cats[j]; a.heading = facing[j];
+                    if (n == 3) a.play(Acts.Tricks[j]);
+                    if (a.finished) a.play(Act.idle);
+                    a.step((float)Dt);
+                    Still.Live(layer, a, Style.Builtins[j], 1.35f, 31, 22);
+                    g.DrawImageUnscaled(layer.bmp, 240*j, 0);
+                }
+                scene.Save($"idle/{n:000}.png", ImageFormat.Png);
+            }
+        }
+    }
+
     public static void Render()
     {
+        Idle();
         Directory.CreateDirectory("heroes");
         Directory.CreateDirectory("movement");
         var skins = Style.Builtins.Where(s => s.hero != Power.none).ToArray();

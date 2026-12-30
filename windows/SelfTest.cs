@@ -71,7 +71,7 @@ static class SelfTest
         Check("sits before choosing an activity", silent && f.anim.act == Act.sit && f.anim.toyShow == 0
             && f.pos.x > edge.x - 80 && f.pos.x < edge.x - 30 && f.pos.y < edge.y + 60 && f.pos.y > edge.y + 15);
         var cycle = new HashSet<Act>(); bool nearby = true, slept = false;
-        for (int i = 0; i < 60 * 180; i++)
+        for (int i = 0; i < 60 * 240; i++)
         {
             f.step(1 / 60.0, m, edge); cycle.Add(f.anim.act);
             nearby &= f.pos.x > edge.x - 120 && f.pos.x < edge.x && f.pos.y < edge.y + 60 && f.pos.y > edge.y;
@@ -84,6 +84,7 @@ static class SelfTest
         }
         Check("varied corner routine stays local and quiet", silent && nearby &&
             cycle.IsSupersetOf(new[] { Act.meow, Act.wake, Act.walk, Act.run, Act.scoot, Act.stretch, Act.play, Act.sleep }));
+        Check("all four quiet tricks can play in the game corner", cycle.IsSupersetOf(Acts.Tricks));
         f.allowSleep = false; f.toy = Plaything.none; cycle.Clear();
         for (int i = 0; i < 1800; i++) { f.step(1 / 60.0, m, edge); cycle.Add(f.anim.act); }
         Check("respects disabled naps and toys", !cycle.Contains(Act.play) && !cycle.Contains(Act.sleep));
@@ -228,6 +229,42 @@ static class SelfTest
             }
             Check($"arrivals include a front view and varied diagonals at {fps} fps",
                 spaced && angles.Contains(-16) && angles.Count >= 5, string.Join(", ", angles));
+        }
+    }
+
+    static void TrickTest()
+    {
+        var f = Fresh();
+        var seen = new HashSet<Act>();
+        for (int i = 0; i < Acts.Tricks.Length; i++)
+        {
+            var point = At(500 + 5 * i, 500);
+            Go(4.4, f, (t, j) => point);
+            var act = f.anim.act;
+            Check($"quiet desktop trick {i+1} is new", act.IsTrick() && seen.Add(act) && f.cue == null, act);
+            point.p.x += 5;
+            f.step(1.0/60, point);
+            Check($"small motion interrupts {act}", !f.anim.act.IsTrick());
+            Go(0.4, f, (t, j) => point);
+            Check($"upright again after {act}", M.abs(f.anim.pose.rollX) < 0.02f);
+        }
+        foreach (var act in Acts.Tricks)
+        {
+            var a = new Animator();
+            a.play(act);
+            bool distinct = false, finite = true;
+            for (int i = 0; i < 240; i++)
+            {
+                a.step(1f / 60);
+                var p = a.pose;
+                finite &= p.fl.Length < 85 && p.fr.Length < 85 && p.head.Length < 95;
+                if (act == Act.belly) distinct |= M.abs(p.rollX) > 2.7 && M.abs(p.fl.z-p.fr.z) > 12;
+                if (act == Act.groom) distinct |= Math.Max(p.fl.z,p.fr.z) > 55;
+                if (act == Act.knead) distinct |= M.abs(p.fl.z-p.fr.z) > 8 && M.abs(p.chest.y) > 2;
+                if (act == Act.pounce) distinct |= p.lift > 14 && p.fl.x > 31;
+            }
+            Check($"{act} completes its gesture and lands", distinct && finite && a.finished &&
+                  M.abs(a.pose.rollX) < 0.01 && M.abs(a.pose.lift) < 0.01);
         }
     }
 
@@ -620,7 +657,7 @@ static class SelfTest
 
     public static bool Logic(string path)
     {
-        FullScreenTest(); MotionTest(); FollowTest(); TypingTest(); EdgeTest(); MenuInputTest(); PointerTest(); PowersTest(); UpdatesTest();
+        FullScreenTest(); MotionTest(); FollowTest(); TrickTest(); TypingTest(); EdgeTest(); MenuInputTest(); PointerTest(); PowersTest(); UpdatesTest();
         var f = Fresh(); Check("settles to idle", f.anim.act == Act.idle, f.anim.act);
         Check("rests near the pointer with a gap", f.gap > 32 && f.gap < 45, f.gap);
         foreach (var (n, x, y) in new[] { ("right", 900.0, 500.0), ("left", 100, 500), ("up", 500, 900), ("down", 500, 100) }) { f = Fresh(); var r = Go(0.6, f, (t, i) => At(x, y)); Check("runs " + n, r.Contains(Act.run)); Check("catches up " + n, M.hypot(f.pos.x - x, f.pos.y - y) < 45, f.gap); }

@@ -105,6 +105,18 @@ sealed class Follower
     }
 
     readonly CornerRoutine routine = new CornerRoutine();
+    readonly List<Act> tricks = new List<Act>();
+    double nextTrick = 3.25;
+
+    Act PickTrick()
+    {
+        if (tricks.Count == 0) tricks.AddRange(Acts.Tricks);
+        int index = (int)random(0, tricks.Count);
+        var pick = tricks[index];
+        tricks.RemoveAt(index);
+        nextTrick = calm + random(11, 14);
+        return pick;
+    }
 
     public void step(double dt, MouseSample m, P2? corner = null)
     {
@@ -134,6 +146,7 @@ sealed class Follower
         if (watching) m.p = watchSpot;
         if (idle < wasIdle) nextStretch = random(12, 17);
         if (idle == 0 || m.typed || m.left || m.right || m.other || m.busy || m.volume != null) { if (calm > 0) { playFrom = random(11, 14); playFor = random(14, 20); } calm = 0; } else calm += dt;
+        if (calm == 0 || resting) nextTrick = 3.25;
         shrink += ((m.small ? 0.62 : 1) - shrink) * (1 - Math.Exp(-12 * dt));
         double k = size * shrink; var act = anim.act;
 
@@ -369,7 +382,8 @@ sealed class Follower
             anim.loudness = v; bool again = act == Act.meow; Hit(Act.meow);
             if (again) anim.step(0.13f);        // already talking: skip the pop-in
         }
-        else if (act.Duration() != null && !anim.finished && !(moving && (tapping || (act == Act.stretch || act == Act.wake) && dist > 70 * k))) { }
+        else if (act.IsTrick() && !anim.finished && calm > 0 && !moving && !m.small) { }
+        else if (!act.IsTrick() && act.Duration() != null && !anim.finished && !(moving && (tapping || (act == Act.stretch || act == Act.wake) && dist > 70 * k))) { }
         else if (act == Act.roll && anim.t < anim.rollDuration) { }    // finish on the paws
         else if (m.scroll != 0 || act == Act.roll && scrollIdle < 0.14)
         {
@@ -391,6 +405,7 @@ sealed class Follower
             anim.toys = toy;
             if (calm < playFrom + playFor) anim.play(Act.play); else { playFrom = calm + random(8, 14); playFor = random(14, 20); anim.play(Act.sit); }
         }
+        else if (calm >= nextTrick && !m.small) anim.play(PickTrick(), true);
         else if (idle > 6) { if (idle > nextStretch) { nextStretch = idle + random(14, 24); anim.play(Act.stretch, true); } else anim.play(Act.sit); }
         else anim.play(Act.idle);
 

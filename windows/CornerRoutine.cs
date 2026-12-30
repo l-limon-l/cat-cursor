@@ -36,6 +36,7 @@ sealed class CornerRoutine
         if (choices.Count == 0)
         {
             choices.AddRange(new[] { Act.run, Act.stretch, Act.scoot, Act.meow });
+            choices.AddRange(Acts.Tricks);
             if (toys) choices.Add(Act.play);
         }
         int index = (int)M.random(0, choices.Count);
