@@ -1,0 +1,55 @@
+name: Package Cat Cursor 1.5
+on:
+  push:
+    branches: [release-assets]
+    paths: ['v1.5/**', '.github/workflows/package-v1.5.yml']
+permissions:
+  contents: read
+jobs:
+  upload:
+    if: github.repository == 'l-limon-l/cat-cursor' && github.event.created
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: sha256sum --check SHA256SUMS
+        working-directory: v1.5
+      - run: gh release upload v1.5 v1.5/Cat-Cursor-*
+        env:
+          GH_TOKEN: ${{ github.token }}
+  mac:
+    if: github.repository == 'l-limon-l/cat-cursor' && github.event.created
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 7434036e3c052ccaf37d53b7385fd691ba8b3a59
+          persist-credentials: false
+      - run: ./build.sh --no-install
+      - run: |
+          codesign --verify --deep --strict "build/Cat Cursor.app"
+          lipo -verify_arch arm64 x86_64 "build/Cat Cursor.app/Contents/MacOS/CatCursor"
+          unzip -t build/Cat-Cursor.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac
+          path: build/Cat-Cursor.zip
+          if-no-files-found: error
+  upload-mac:
+    needs: mac
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: mac
+      - run: gh release upload v1.5 Cat-Cursor.zip --repo l-limon-l/cat-cursor
+        env:
+          GH_TOKEN: ${{ github.token }}
