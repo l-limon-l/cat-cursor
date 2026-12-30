@@ -425,7 +425,7 @@ sealed class Overlay
                     if (window != foreground) { activity.Reset(); textFocus.Cancel(); follower.StopWatching(); foreground = window; }
                     area = DisplayArea.Current();
                     slow = 0; swapped = Native.GetSystemMetrics(23) != 0;
-                    double s2 = Native.Scale(at); if (s2 != S) { follower.jump(new P2(follower.pos.x * S / s2, follower.pos.y * S / s2)); S = s2; }     // moved to a screen with another zoom level
+                    double s2 = Native.Scale(at); if (s2 != S) { follower.Rescale(S / s2); S = s2; }
                     var v = SystemVolume.Read(); if (v is float a && volume is float b && Math.Abs(a - b) > 0.004f) said = a; volume = v;
                     busy = known && (ci.cursor == SystemPointer.Starting || ci.cursor == SystemPointer.Wait);
                     var gt = new Native.GUITHREAD { size = System.Runtime.InteropServices.Marshal.SizeOf(typeof(Native.GUITHREAD)) };
@@ -462,7 +462,11 @@ sealed class Overlay
 
                 double k = model.set.size / 100; follower.size = k; follower.allowSleep = model.set.naps; follower.toy = Toys.Read(model.set.toy);
                 follower.allowRoam = model.set.roam;
-                if (script == null) m.edgeFacing = area.EdgeFacing(at, S * k);
+                if (script == null)
+                {
+                    var press = m.pressedAt is P2 p ? new Native.POINT { x = (int)Math.Round(p.x * S), y = (int)Math.Round(-p.y * S) } : at;
+                    m.edgeFacing = area.EdgeFacing(press, S * k);
+                }
                 bool textCursor = false;
                 if (script == null)
                 {
@@ -516,8 +520,7 @@ sealed class Overlay
                 fade += ((away ? 0 : 1) - fade) * (1 - Math.Exp(-10 * dt));
                 double z = S * k * follower.shrink;
                 var style = model.Current;
-                var frame = Still.Frame(follower.anim, style);
-                var feet = area.Fit(new P2(follower.pos.x * S, -follower.pos.y * S), z, frame, style.animal == Animal.picture);
+                var feet = area.Place(follower, style, S, out var frame);
                 if (away || rest || style.hero == Power.none) trail.Clear();
                 else trail.Step(dt, style, follower, win, feet, z, S, fade * model.set.opacity);
                 double x0 = feet.x - Rig.OriginX * z, y0 = feet.y + Rig.OriginY * z;

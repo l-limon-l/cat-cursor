@@ -216,28 +216,36 @@ static class DesktopCheck
         model.Edit(s => s.accessory = Accessory.santa);
         var goal = new Point(center.X - 120, 140);
         var scale = Native.Scale(new Native.POINT { x = goal.X, y = goal.Y });
+        var area = DisplayArea.Current();
         void Send(int flags)
         {
             var input = new[] { new Native.MOUSEINPUT { flags = flags } };
             Require(Native.SendInput(1, input, Marshal.SizeOf(typeof(Native.MOUSEINPUT))) == 1, "test window mouse event " + flags);
         }
-        void Tap(Act expected, int down, bool relock, bool betweenFrames = false)
+        void Tap(Act expected, int down, bool relock, bool betweenFrames = false, string edge = null)
         {
             Cursor.Position = goal; Pump(1200);
             var hit = new ManualResetEventSlim();
             var paused = new ManualResetEventSlim();
             var resume = new ManualResetEventSlim();
-            int cues = 0;
+            int cues = 0, ink = 0;
             double error = double.PositiveInfinity;
             overlay.watch = (t, bitmap, cat) =>
             {
                 if (betweenFrames && !paused.IsSet) { paused.Set(); resume.Wait(1500); }
                 if (cat.cue == expected) Interlocked.Increment(ref cues);
                 if (cat.anim.act != expected || !cat.Contact.HasValue || hit.IsSet) return;
-                var paw = Still.Frame(cat.anim, model.Current).paw;
+                area.Place(cat, model.Current, scale, out var frame);
+                var paw = frame.paw;
                 if (!GetWindowRect(overlay.LayerHandle, out var layer)) return;
                 double z = cat.size * cat.shrink * scale;
                 error = M.hypot(layer.l + paw.x*z - goal.X, layer.b - paw.y*z - goal.Y);
+                // Check actual image coverage too. A misplaced leg cannot
+                // pass this check just by moving the effect's anchor.
+                for (int y = goal.Y - layer.t - 2; y <= goal.Y - layer.t + 2; y++)
+                for (int x = goal.X - layer.l - 2; x <= goal.X - layer.l + 2; x++)
+                    if (x >= 0 && x < bitmap.w && y >= 0 && y < bitmap.h && bitmap.bmp.GetPixel(x, y).A > 180) ink++;
+                if (edge != null) bitmap.bmp.Save("edge-" + edge + ".png", System.Drawing.Imaging.ImageFormat.Png);
                 hit.Set();
             };
             try
@@ -261,10 +269,11 @@ static class DesktopCheck
                     resume.Set();
                 }
                 for (int i = 0; i < 100 && !hit.IsSet; i++) Pump(10);
-                Shot(new Rectangle(goal.X-150, goal.Y-125, 300, 200), relock ? "menu-relock" : (betweenFrames ? "short-" : "menu-") + expected).Dispose();
+                if (edge == null)
+                    Shot(new Rectangle(goal.X-150, goal.Y-125, 300, 200), relock ? "menu-relock" : (betweenFrames ? "short-" : "menu-") + expected).Dispose();
                 Pump(450);
-                Require(hit.IsSet && error < 1.5 && Volatile.Read(ref cues) == 1,
-                    $"menu {expected} at the original button, relock {relock}, between frames {betweenFrames}, error {error:0.00}px, cues {cues}");
+                Require(hit.IsSet && error < 1.5 && ink > 0 && Volatile.Read(ref cues) == 1,
+                    $"menu {expected} at the original button, relock {relock}, between frames {betweenFrames}, error {error:0.00}px, cues {cues}, pixels {ink} {edge}");
             }
             finally
             {
@@ -274,6 +283,11 @@ static class DesktopCheck
             }
         }
         Tap(Act.leftPaw, 2, true);
+        var normal = goal;
+        goal = new Point(1, center.Y); Tap(Act.leftPaw, 2, false, edge:"left");
+        goal = new Point(center.X, 1); Tap(Act.rightPaw, 8, false, edge:"top");
+        goal = new Point(Screen.PrimaryScreen.Bounds.Right - 2, center.Y); Tap(Act.bothPaws, 32, false, edge:"right");
+        goal = normal;
         // Last test in this process. Unregister our own raw mouse so only
         // Windows' polled button state reaches the overlay.
         var remove = new[] { new Native.RAWDEVICE { page = 1, usage = 2, flags = 1 } };

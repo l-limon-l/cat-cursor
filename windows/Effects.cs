@@ -44,11 +44,13 @@ static class Effects
             case Act.leftPaw: case Act.rightPaw: case Act.bothPaws:
             {
                 float k = (t - 0.12f) / 0.26f; if (k <= 0 || k >= 1) break;
+                var origin = f.impact ?? f.paw;
                 double way = Math.Atan2(Math.Sin(a.heading) * 0.42, Math.Cos(a.heading));
-                for (int i = -2; i <= 2; i++)
+                bool edge = Math.Abs(origin.x - Rig.OriginX) > 40 || origin.y > Rig.OriginY + 4 || origin.y < Rig.OriginY - 17;
+                for (int i = -2; i <= (edge ? 5 : 2); i++)
                 {
-                    double q = way + i * 0.52; float r0 = 10 + 9 * k, r1 = r0 + 10 * (1 - k * 0.6f), ux = Cos(q), uy = Sin(q) * 0.8f;
-                    Line(g, new[] { new PointF(f.paw.x + ux * r0, f.paw.y + uy * r0), new PointF(f.paw.x + ux * r1, f.paw.y + uy * r1) }, Fade(White, 1 - k*k), 2.5f, Grey(0.08, 0.85 * (1 - k*k)));
+                    double q = way + i * (edge ? Math.PI / 4 : 0.52); float r0 = 10 + 9 * k, r1 = r0 + 10 * (1 - k * 0.6f), ux = Cos(q), uy = Sin(q) * 0.8f;
+                    Line(g, new[] { new PointF(origin.x + ux * r0, origin.y + uy * r0), new PointF(origin.x + ux * r1, origin.y + uy * r1) }, Fade(White, 1 - k*k), 2.5f, Grey(0.08, 0.85 * (1 - k*k)));
                 }
                 break;
             }

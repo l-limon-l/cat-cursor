@@ -239,7 +239,9 @@ static class SelfTest
         for (int i = 0; i < Acts.Tricks.Length; i++)
         {
             var point = At(500 + 5 * i, 500);
-            Go(4.4, f, (t, j) => point);
+            // Fresh() already waited 1.5 s. Sample at the same idle time
+            // every round, before even the shortest gesture has finished.
+            Go(4.4 - f.calm, f, (t, j) => point);
             var act = f.anim.act;
             Check($"quiet desktop trick {i+1} is new", act.IsTrick() && seen.Add(act) && f.cue == null, act);
             point.p.x += 5;
@@ -366,6 +368,65 @@ static class SelfTest
         Check("cross a shared edge without jumping", screens.Fit(new P2(0, 300), 1, cat, false).x == 0 &&
             stacked.Fit(new P2(-600, 880), 1, cat, false).y == 880);
         Check("keep clear of gaps between offset monitors", screens.Fit(new P2(-2, -100), 1, cat, false).x <= -50);
+        foreach (var button in new[] { Act.leftPaw, Act.rightPaw, Act.bothPaws })
+        {
+            double worst = 0, nearest = 0; int hits = 0;
+            foreach (var point in new[] {
+                new Point(-1920,350), new Point(-1,350), new Point(-960,-200), new Point(-960,879),
+                new Point(-1920,-200), new Point(-1,-200), new Point(-1920,879), new Point(-1,879),
+                new Point(-1912,350), new Point(-971,-141), new Point(-700,873), new Point(-12,330) })
+            foreach (double dpi in new[] { 1, 1.25, 2 })
+            foreach (int fps in new[] { 30, 60, 144 })
+            {
+                var f = new Follower { size = 0.85 };
+                var pos = new P2(point.X / dpi, -point.Y / dpi);
+                f.jump(new P2(pos.x + 85, pos.y + 30));
+                bool landed = false;
+                for (int i = -fps; i < fps; i++)
+                {
+                    var m = At(pos.x, pos.y);
+                    m.edgeFacing = screen.EdgeFacing(new Native.POINT { x = point.X, y = point.Y }, dpi * f.size);
+                    if (i == 0)
+                    {
+                        if (button == Act.leftPaw) m.leftClicks++;
+                        if (button == Act.rightPaw) m.rightClicks++;
+                        if (button == Act.bothPaws) m.otherClicks++;
+                    }
+                    f.step(1.0 / fps, m);
+                    if (!f.Contact.HasValue) continue;
+                    landed = true;
+                    var feet = screen.Place(f, style, dpi, out var tap);
+                    double z = dpi * f.size * f.shrink;
+                    double Dist(V2 v) => M.hypot(feet.x + z * (v.x - Rig.OriginX) - point.X, feet.y - z * (v.y - Rig.OriginY) - point.Y);
+                    worst = Math.Max(worst, Dist(tap.paw));
+                    double Toe(int which) => Dist(tap.bones[which][3]) / z;
+                    nearest = Math.Max(nearest, button == Act.leftPaw ? Toe(0) : button == Act.rightPaw ? Toe(1) : Math.Max(Toe(0), Toe(1)));
+                }
+                if (landed) hits++;
+            }
+            Check($"rendered {button} hits all edges and corners", hits == 108 && worst < 0.05 && nearest < 10,
+                  $"{hits} hits, worst error {worst:0.000}px, toe {nearest:0.00}");
+        }
+        // The pointer already moved to the other screen before a short
+        // press was consumed. A DPI change follows during the downswing.
+        var cross = new Follower { size = 0.72 };
+        cross.jump(new P2(-25, 42));
+        bool landedAcross = false;
+        for (int i = 0; i < 60; i++)
+        {
+            if (i == 3) cross.Rescale(0.5);
+            double dpi = i < 3 ? 1 : 2;
+            var m = At(150 / dpi, -80 / dpi);
+            if (i == 0) { m.leftClicks = 1; m.pressedAt = new P2(-1, 35); m.edgeFacing = 1; }
+            cross.step(1.0 / 60, m);
+            if (!cross.Contact.HasValue) continue;
+            var feet = screens.Place(cross, style, dpi, out var hit);
+            double z = dpi * cross.size;
+            landedAcross = M.hypot(feet.x + z * (hit.paw.x - Rig.OriginX) + 1, feet.y - z * (hit.paw.y - Rig.OriginY) + 35) < 0.05 &&
+                           feet.x < 0 && hit.impact.HasValue;
+            break;
+        }
+        Check("press survives moving across a staggered DPI boundary", landedAcross);
     }
 
     static void MenuInputTest()

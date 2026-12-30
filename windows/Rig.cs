@@ -26,6 +26,7 @@ sealed class RigFrame
     public List<Prim> prims = new List<Prim>(80);
     public Uniforms u;
     public V2 head, earTop, paw;
+    public V2? impact;
     public List<V2[]> bones = new List<V2[]>();
 }
 
@@ -35,6 +36,19 @@ sealed class Rig
     public const float CanvasW = 240, CanvasH = 220, OriginX = 120, OriginY = 58;
     const float camS = 0.42f, camC = 0.9075f;       // camera looks down about 25 degrees
     public static V2 ProjectGround(float x, float y) => new V2(x, y * camS);
+
+    // Invert the camera for a planted forepaw. Reach along the floor below
+    // the cat, or lift the paw in front of the face for the top of the screen.
+    public static Pose Reach(Pose p, float heading, Act tap, float dx, float dy)
+    {
+        float up = max(0, dy), forward = min(0, dy) / camS - up * 0.25f;
+        float height = (dy - forward * camS) / camC;
+        float s = 1 - p.squash * 0.5f, ch = cos(heading), sh = sin(heading);
+        var move = new V3((dx * ch + forward * sh) / s, (forward * ch - dx * sh) / s, height / (1 + p.squash));
+        if (tap != Act.rightPaw) p.fl += move;
+        if (tap != Act.leftPaw) p.fr += move;
+        return p;
+    }
 
     // Use the same forward pad and camera as the click marks. With two
     // outstretched paws the contact point is midway between the two.
@@ -79,6 +93,7 @@ sealed class Rig
     void Leg(V3 root, V3 paw, bool front)
     {
         var knee = V3.Mix(root, paw, 0.52f) + new V3(front ? -2 : 4, 0, 0); var foot = paw + new V3(3.2f, 0, 0);
+        if (front && paw.z > root.z) knee.x += clamp(paw.x - knee.x, 0, 19) * smooth((paw.z - root.z) / 32);
         Add(root, front ? 8 : 9.4f, knee, 6.7f, front ? Part.foreleg : Part.hindleg, 6, t1: 0.5f);
         Add(knee, 6.7f, paw, 6, front ? Part.forelow : Part.hindlow, 4, t0: 0.5f);
         Add(paw, 6.2f, foot, 6, Part.paw, 2);

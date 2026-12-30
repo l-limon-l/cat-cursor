@@ -44,6 +44,9 @@ sealed class Follower
     public bool allowSleep = true, allowRoam = true;
     public bool Roaming { get; private set; }
     P2 roamFrom, tapSpot, nextSpot;
+    int tapFacing, nextFacing;
+    public float Plant { get; private set; }
+    public P2 TapSpot => tapSpot;
     int roamDir;
     Act? pendingTap, nextTap;
     double downSince;
@@ -173,19 +176,20 @@ sealed class Follower
             // Keep one follow-up while the paw is up. A burst cannot cancel
             // every impact or leave a long backlog after the user stops.
             nextSpot = m.pressedAt ?? m.p;
+            nextFacing = m.edgeFacing;
             nextTap = cue = m.leftClicks > 0 ? Act.leftPaw : m.rightClicks > 0 ? Act.rightPaw : Act.bothPaws;
         }
         if (dragging || resting || watching) pendingTap = nextTap = null;
         if (nextTap.HasValue && !pendingTap.HasValue && (!tapping || anim.t >= 0.18f))
         {
-            pendingTap = nextTap; tapSpot = nextSpot; nextTap = null;
+            pendingTap = nextTap; tapSpot = nextSpot; tapFacing = nextFacing; nextTap = null;
         }
         // Hold a planted paw only while the pointer stays on the press. Right
         // and middle holds have no drag state to bring the cat along otherwise.
         bool onPress = hypot(m.p.x - tapSpot.x, m.p.y - tapSpot.y) <= 6;
         bool strike = !dragging && !resting && !watching && !roam && (pendingTap.HasValue || tapping && anim.t < (onPress ? 0.3f : 0.23f));
         if (strike) m.p = tapSpot;
-        Contact = null;
+        Contact = null; Plant = 0;
 
         // Shake: several quick left-right reversals. Speed tells petting from shaking.
         if (m.Pressed || resting || watching || m.left || m.right || m.other)
@@ -237,7 +241,8 @@ sealed class Follower
         {
             // Show the striking paw even after running up to a menu from below.
             // Keep the approach side throughout the swing.
-            wanted = cos(wanted) < 0 ? -PI + 0.58f : -0.58f;
+            bool left = tapFacing != 0 ? tapFacing < 0 : cos(wanted) < 0;
+            wanted = left ? -PI + 0.58f : -0.58f;
         }
         else if (settlingIn)
         {
@@ -367,7 +372,7 @@ sealed class Follower
             // In a sequence of nearby presses start lifting the paw on the
             // final stride. Long jumps still need a run before the first tap.
             double reachTap = tapping ? Math.Min(130, 140 * k) : 45 * k;
-            if (err > reachTap) anim.play(stride);
+            if (err > reachTap || tapFacing != 0 && cos(anim.heading) * tapFacing < 0.35f) anim.play(stride);
             else { anim.play(tap, true); pendingTap = null; }
         }
         else if (strike) { }   // Finish contact before another reaction can interrupt it.
@@ -417,11 +422,21 @@ sealed class Follower
             // Pin the projected pad (between both pads on middle click) to the
             // recorded hit, even if the mouse has already moved on.
             var pad = Rig.Pad(anim.pose, anim.heading);
-            float weight = smooth((anim.t - 0.09f) / 0.065f) * (1 - smooth((anim.t - 0.25f) / 0.05f));
-            pos.x += (tapSpot.x - k * pad.x - pos.x) * weight;
-            pos.y += (tapSpot.y - k * pad.y - pos.y) * weight;
-            if (weight >= 0.99f) Contact = tapSpot;
+            Plant = smooth((anim.t - 0.09f) / 0.065f) * (1 - smooth((anim.t - 0.25f) / 0.05f));
+            if (Plant >= 0.99f) { Plant = 1; Contact = tapSpot; }
+            pos.x += (tapSpot.x - k * pad.x - pos.x) * Plant;
+            pos.y += (tapSpot.y - k * pad.y - pos.y) * Plant;
         }
+    }
+    // A click can start on one screen and land after crossing onto a
+    // different DPI. Preserve its physical location through the transition.
+    public void Rescale(double ratio)
+    {
+        P2 Scale(P2 p) => new P2(p.x * ratio, p.y * ratio);
+        jump(Scale(pos));
+        tapSpot = Scale(tapSpot); nextSpot = Scale(nextSpot);
+        if (downAt is P2 down) downAt = Scale(down);
+        roamFrom = Scale(roamFrom); watchSpot = Scale(watchSpot); watchPointer = Scale(watchPointer);
     }
     public void jump(P2 p) { pos = p; last = p; trail = null; speedLimit = strideSpeed = settling = 0; pursuing = false; offsetHeading = null; }
 }
