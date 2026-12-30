@@ -42,6 +42,17 @@ jobs:
           $url = ([uri](Resolve-Path test.html).Path).AbsoluteUri
           $env:CATCURSOR_DIR = "$pwd\settings"
           $app = Start-Process 'out/Cat Cursor.exe' -ArgumentList '--background' -PassThru
+          $ready = [Diagnostics.Stopwatch]::StartNew()
+          do {
+            Start-Sleep -Milliseconds 250
+            $layer = [DesktopProbe]::Layer()
+          } while ($layer -eq [IntPtr]::Zero -and !$app.HasExited -and $ready.Elapsed.TotalSeconds -lt 75)
+          "Overlay startup $($ready.Elapsed.TotalSeconds) seconds"
+          if ($layer -eq [IntPtr]::Zero) {
+            Get-ChildItem $env:CATCURSOR_DIR -Filter errors.txt | Get-Content
+            Get-Process 'Cat Cursor' | Format-Table Id,CPU,Responding
+            throw "No overlay, app exited = $($app.HasExited)"
+          }
           $browser = Start-Process 'chrome.exe' -ArgumentList "--user-data-dir=$env:RUNNER_TEMP\chrome-test --no-first-run --no-default-browser-check --start-maximized --app=$url" -PassThru
           try {
             Start-Sleep -Seconds 8
@@ -49,11 +60,6 @@ jobs:
             if (!$window -or $window.MainWindowHandle -ne [DesktopProbe]::GetForegroundWindow()) { throw 'Browser fixture did not receive focus' }
             [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point(700, 520)
             Start-Sleep -Seconds 2
-            $layer = [DesktopProbe]::Layer()
-            if ($layer -eq [IntPtr]::Zero) {
-              Get-ChildItem $env:CATCURSOR_DIR -Filter errors.txt | Get-Content
-              throw "No overlay, app exited = $($app.HasExited)"
-            }
             $errors = 0
             foreach ($name in 'button','input','readonly','chat') {
               if ($name -ne 'button') { [System.Windows.Forms.SendKeys]::SendWait('{TAB}'); Start-Sleep -Milliseconds 350 }
