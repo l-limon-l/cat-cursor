@@ -375,7 +375,7 @@ sealed class Follower
             if (err > reachTap || tapFacing != 0 && cos(anim.heading) * tapFacing < 0.35f) anim.play(stride);
             else { anim.play(tap, true); pendingTap = null; }
         }
-        else if (strike) { }   // Finish contact before another reaction can interrupt it.
+        else if (strike || tapping && onPress && !dragging && !anim.finished) { }   // Finish the return stroke while still.
         else if (shake is Act s)
         {
             if (s == Act.fall) { anim.heading = cos(anim.heading) <= 0 ? -2.75f : -0.4f; wanted = anim.heading; }
@@ -414,7 +414,6 @@ sealed class Follower
         else if (idle > 6) { if (idle > nextStretch) { nextStretch = idle + random(14, 24); anim.play(Act.stretch, true); } else anim.play(Act.sit); }
         else anim.play(Act.idle);
 
-        anim.held = onPress && !nextTap.HasValue && (anim.act == Act.leftPaw ? m.left : anim.act == Act.rightPaw ? m.right : anim.act == Act.bothPaws && m.other);
         anim.Travel((float)strideTravel);
         anim.step((float)dt);
         if (strike && !pendingTap.HasValue && anim.t >= 0.09f && anim.t < 0.3f)

@@ -48,45 +48,48 @@ sealed class DisplayArea
         var feet = Fit(raw, scale, frame, picture, anchor);
         V2 Impact() => new V2(Rig.OriginX + (float)((anchor.X - feet.x) / scale),
                               Rig.OriginY + (float)((feet.y - anchor.Y) / scale));
-        if (cat.Plant <= 0 || picture || feet.x == raw.x && feet.y == raw.y)
+        if (picture || feet.x == raw.x && feet.y == raw.y)
         {
             frame.impact = Impact();
             return feet;
         }
 
-        // Keep the body and tail inside the screen. Only the striking paws
-        // compensate for the displacement introduced by the final fit.
         var a = cat.anim;
         Pose pose = a.pose;
-        float up = M.smooth((float)((feet.y - raw.y) / scale / 72)) * cat.Plant;
-        RigFrame Build() => Rig.Build(pose, style, a.heading, a.eyes, -1, a.time, wind: a.wind);
-        if (up > 0)
+        float side = M.cos(a.heading) < 0 ? -1 : 1;
+        float height = (float)((feet.y - anchor.Y) / scale);
+        float swing = M.smooth(a.t / 0.145f) * (1 - M.smooth((a.t - 0.25f) / 0.13f));
+        float up = M.smooth((height - 5) / 50) * swing;
+        float aside = M.smooth((height + 8) / 28) * (1 - M.smooth((height - 36) / 43)) * swing;
+        float heading = a.heading + M.wrapAngle((side > 0 ? -0.55f : -M.PI + 0.55f) - a.heading) * up;
+        RigFrame Build() => Rig.Build(pose, style, heading, a.eyes, -1, a.time, wind: a.wind);
+        if (up > 0 || aside > 0)
         {
-            float side = M.cos(a.heading) < 0 ? -1 : 1;
-            pose.hip.z += 5 * up; pose.chest.z += 23 * up; pose.head.z += 12 * up;
-            pose.head.x -= 19 * up; pose.head.y -= side * 4 * up; pose.headYaw -= side * 0.27f * up;
-            pose.headPitch += 0.45f * up; pose.earBack += 0.45f * up;
+            pose.RearUp(side, up);
+            // At eye level, leave a clear path past the cheek.
+            pose.head.x -= 6 * aside;
             frame = Build();
-            feet = Fit(raw, scale, frame, false, anchor);
+            float offset = 33 + aside * 13;
+            var stance = new P2(raw.x + (anchor.X - side * offset * scale - raw.x) * M.max(aside, up), raw.y);
+            feet = Fit(stance, scale, frame, false, anchor, up);
         }
-        var mark = frame.paw;
-        mark.x += (float)((raw.x - feet.x) / scale) * cat.Plant;
-        mark.y += (float)((feet.y - raw.y) / scale) * cat.Plant;
-        if (cat.Contact.HasValue) mark = Impact();
-        float dx = mark.x - frame.paw.x, dy = mark.y - frame.paw.y;
-        // The leading edge of an upturned paw is above its centre.
-        pose = Rig.Reach(pose, a.heading, a.act, dx, dy - 8 * M.smooth(dy / 18));
-        frame = Build();
-        frame.paw = mark;
+        float reach = M.max(cat.Plant, up * M.smooth((a.t - 0.035f) / 0.12f) * (1 - M.smooth((a.t - 0.23f) / 0.105f)));
+        if (reach > 0)
+        {
+            var mark = Impact();
+            pose = Rig.Reach(pose, heading, a.act, mark.x - Rig.OriginX - 2 * side, mark.y - Rig.OriginY - 4 * up, reach);
+            frame = Build();
+            if (cat.Contact.HasValue) frame.paw = mark;
+        }
         frame.impact = Impact();
         return feet;
     }
 
-    public P2 Fit(P2 feet, double scale, RigFrame frame, bool picture, Point? anchor = null)
+    public P2 Fit(P2 feet, double scale, RigFrame frame, bool picture, Point? anchor = null, float up = 0)
     {
         // A stable minimum footprint prevents breathing and footsteps moving the whole
         // overlay. Extend it for long tails, ears, accessories and unusual poses.
-        double left = 51, right = 51, top = 96, bottom = 21;
+        double left = 51 - 20 * up, right = left, top = 96 - 32 * up, bottom = 21;
         if (picture) { left = right = 74; top = 112; bottom = 32; }
         else
         {

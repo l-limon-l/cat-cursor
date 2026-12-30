@@ -43,6 +43,26 @@ struct Pose
     public static readonly Pose Rest = new Pose {
         hip = new V3(-17, 0, 33), chest = new V3(11, 0, 34), head = new V3(23, 0, 58), fl = new V3(13, 7, 5), fr = new V3(13, -7, 5), hl = new V3(-20, 7.5f, 5), hr = new V3(-20, -7.5f, 5), tailBase = new V3(-11, 0, 7),
         headPitch = 0.24f, tailUp = 0.98f, tailCurl = 0.135f, hipR = 14.5f, chestR = 13.5f, eyeOpen = 1, tailWave = 0.1f };
+
+    // Rise on the back feet for a high swat. Lift the shoulders, tuck
+    // the free paw and tip the head back to keep the face clear.
+    public void RearUp(float side, float amount)
+    {
+        hip = V3.Mix(hip, new V3(-15, 0, 34), amount);
+        chest = V3.Mix(chest, new V3(13, side * 6, 61), amount);
+        head = V3.Mix(head, new V3(3, -side * 9, 62), amount);
+        hl = V3.Mix(hl, new V3(-14 + 6 * side, 10, 5), amount);
+        hr = V3.Mix(hr, new V3(-14 - 6 * side, -10, 5), amount);
+        fl = V3.Mix(fl, new V3(22, 7 + side * 5, 32), amount);
+        fr = V3.Mix(fr, new V3(22, -7 + side * 5, 32), amount);
+        headPitch += (0.73f - headPitch) * amount;
+        headYaw += (-side * 0.52f - headYaw) * amount;
+        earBack += (0.33f - earBack) * amount;
+        tailUp += (-1.12f - tailUp) * amount;
+        tailCurl += (0.105f - tailCurl) * amount;
+        tailSide += (-0.26f * side - tailSide) * amount;
+        squash *= 1 - amount;
+    }
     static V3 All(float x) => new V3(x, x, x);
     /// How fast each joint follows its target, and how much it swings past (1 = not at all). Loose parts swing most.
     static readonly Pose Speed = new Pose {
@@ -100,7 +120,6 @@ sealed class Animator
         }
         else gait = act == Act.fall ? 3.4f : 1.1f;
     }
-    public bool held;               // button still down: keep the paw on the ground
     // Wind up, complete exactly one turn in the air, and plant the paws before another turn.
     public float rollDuration = 0.56f, rollDirection = 1, loudness = 0.7f;
     float rollPhase => frac(t / rollDuration);
@@ -137,8 +156,8 @@ sealed class Animator
         time += dt;
         float liftCape = act == Act.run || act == Act.drag ? 1 : act == Act.walk ? 0.42f : 0;
         wind += (liftCape - wind) * (1 - (float)Math.Exp(-8 * dt));
-        // While the button is held, freeze the tap at the moment of contact.
-        t = held && act.IsTap() ? min(t + dt, 0.16f) : t + dt;
+        // A press plays one complete swat, even if the button stays down.
+        t += dt;
         if (act.Duration() is float d && t > d) t = d;
         if (act == Act.play) toyTime = t;
         toyShow += ((act == Act.play ? 1 : 0) - toyShow) * (1 - (float)Math.Exp(-(act == Act.play ? 9 : 16) * dt));

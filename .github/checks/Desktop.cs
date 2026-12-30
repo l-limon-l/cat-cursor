@@ -325,7 +325,14 @@ static class DesktopCheck
                         Cursor.Hide();
                         Cursor.Clip = new Rectangle(center, new Size(1, 1));
                     }
-                    Pump(betweenFrames ? 35 : 90);
+                    if (edge == "held-top")
+                    {
+                        for (int i = 0; i < 120 && !hit.IsSet; i++) Pump(10);
+                        Pump(900);
+                        Require(hit.IsSet && !overlay.follower.anim.act.IsTap() && !overlay.follower.Contact.HasValue,
+                            "holding the left button at the top lets the paw come back down");
+                    }
+                    else Pump(betweenFrames ? 35 : 90);
                 }
                 finally { Send(down << 1); }
                 if (betweenFrames)
@@ -352,6 +359,7 @@ static class DesktopCheck
         var normal = goal;
         goal = new Point(1, center.Y); Tap(Act.leftPaw, 2, false, edge:"left");
         goal = new Point(center.X, 1); Tap(Act.rightPaw, 8, false, edge:"top");
+        Tap(Act.leftPaw, 2, false, edge:"held-top");
         goal = new Point(Screen.PrimaryScreen.Bounds.Right - 2, center.Y); Tap(Act.bothPaws, 32, false, edge:"right");
         goal = normal;
         // Last test in this process. Unregister our own raw mouse so only

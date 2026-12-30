@@ -427,6 +427,41 @@ static class SelfTest
             break;
         }
         Check("press survives moving across a staggered DPI boundary", landedAcross);
+        foreach (int fps in new[] { 30, 60, 144 })
+        {
+            bool released = true;
+            double longest = 0, miss = 0;
+            int impacts = 0;
+            foreach (int x in new[] { -1919, -960, -1 })
+            {
+                var f = new Follower { size = 0.85 };
+                f.jump(new P2(x + 50, 110));
+                bool previous = false;
+                for (int i = -fps; i < fps * 2; i++)
+                {
+                    var m = At(x, 199);
+                    m.edgeFacing = screen.EdgeFacing(new Native.POINT { x = x, y = -199 }, f.size);
+                    m.left = i >= 0;
+                    if (i == 0) m.leftClicks++;
+                    f.step(1.0 / fps, m);
+                    var feet = screen.Place(f, style, 1, out var swat);
+                    var arm = swat.bones[0];
+                    if (f.anim.act == Act.leftPaw)
+                        longest = Math.Max(longest, M.hypot(arm[0].x - arm[3].x, arm[0].y - arm[3].y));
+                    if (f.Contact.HasValue)
+                    {
+                        if (!previous) impacts++;
+                        miss = Math.Max(miss, M.hypot(feet.x + (arm[3].x - Rig.OriginX) * f.size - x,
+                                                     feet.y - (arm[3].y - Rig.OriginY) * f.size + 199));
+                    }
+                    previous = f.Contact.HasValue;
+                    if (i >= fps) released &= !f.anim.act.IsTap() && !previous && f.anim.act != Act.drag;
+                }
+            }
+            Check($"holding left at the top lands once, then lowers the paw at {fps} fps",
+                released && impacts == 3 && miss < 5 && longest < 46,
+                $"{impacts} hits, toe {miss:0.0}px, reach {longest:0.0}");
+        }
     }
 
     static void MenuInputTest()

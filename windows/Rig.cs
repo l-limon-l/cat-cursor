@@ -37,16 +37,23 @@ sealed class Rig
     const float camS = 0.42f, camC = 0.9075f;       // camera looks down about 25 degrees
     public static V2 ProjectGround(float x, float y) => new V2(x, y * camS);
 
-    // Invert the camera for a planted forepaw. Reach along the floor below
-    // the cat, or lift the paw in front of the face for the top of the screen.
-    public static Pose Reach(Pose p, float heading, Act tap, float dx, float dy)
+    // Project the toe onto the click without sending it far into the
+    // background when the cat is upright.
+    public static Pose Reach(Pose p, float heading, Act tap, float x, float y, float weight)
     {
-        float up = max(0, dy), forward = min(0, dy) / camS - up * 0.25f;
-        float height = (dy - forward * camS) / camC;
         float s = 1 - p.squash * 0.5f, ch = cos(heading), sh = sin(heading);
-        var move = new V3((dx * ch + forward * sh) / s, (forward * ch - dx * sh) / s, height / (1 + p.squash));
-        if (tap != Act.rightPaw) p.fl += move;
-        if (tap != Act.leftPaw) p.fr += move;
+        V3 Aim(V3 paw, float spread)
+        {
+            float forward = ((paw.x + 3.2f) * sh + paw.y * ch) * s;
+            float height = (y + spread - forward * camS) / camC;
+            if (height < 5) { height = 5; forward = (y + spread - height * camC) / camS; }
+            var goal = new V3((x * ch + forward * sh) / s - 3.2f, (forward * ch - x * sh) / s,
+                              (height - p.lift) / (1 + p.squash));
+            return V3.Mix(paw, goal, weight);
+        }
+        float gap = tap == Act.bothPaws ? 4 : 0;
+        if (tap != Act.rightPaw) p.fl = Aim(p.fl, gap);
+        if (tap != Act.leftPaw) p.fr = Aim(p.fr, -gap);
         return p;
     }
 
@@ -92,8 +99,16 @@ sealed class Rig
     }
     void Leg(V3 root, V3 paw, bool front)
     {
-        var knee = V3.Mix(root, paw, 0.52f) + new V3(front ? -2 : 4, 0, 0); var foot = paw + new V3(3.2f, 0, 0);
-        if (front && paw.z > root.z) knee.x += clamp(paw.x - knee.x, 0, 19) * smooth((paw.z - root.z) / 32);
+        // A raised shoulder rotates towards the paw along the round chest.
+        // Keep the elbow slightly bent without folding it back over the face.
+        float raised = front ? smooth((paw.z - root.z) / 18) : 0;
+        if (raised > 0)
+        {
+            var arm = paw - root;
+            root += arm.Unit * (clamp(arm.Length - 32, 0, 10) * raised);
+        }
+        var knee = V3.Mix(root, paw, 0.52f) + new V3(front ? -2 + 5 * raised : 4, 0, 0);
+        var foot = paw + new V3(3.2f, 0, 0);
         Add(root, front ? 8 : 9.4f, knee, 6.7f, front ? Part.foreleg : Part.hindleg, 6, t1: 0.5f);
         Add(knee, 6.7f, paw, 6, front ? Part.forelow : Part.hindlow, 4, t0: 0.5f);
         Add(paw, 6.2f, foot, 6, Part.paw, 2);
