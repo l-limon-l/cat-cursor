@@ -1,0 +1,156 @@
+name: Publish the checked 1.6.8 draft and verify automatic updates
+on:
+  push:
+    branches: [release-assets]
+    paths: ['.github/workflows/verify-update-v1.6.8.yml']
+permissions:
+  contents: read
+jobs:
+  publish:
+    if: github.repository == 'l-limon-l/cat-cursor'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Check the Windows runs and GitHub asset digests before publishing
+        shell: python
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          import hashlib, json, subprocess, time
+
+          repo = "repos/l-limon-l/cat-cursor/"
+          source = "28ac8434a97ff2fc25a5bf573d5b01aad1596652"
+          package = "111fadc92c31d24d12add37b0b9d5e51c3746707"
+          draft = "releases/504190136"
+          tag = "v1.6.8"
+          title = "Cat Cursor 1.6.8 for Windows"
+
+          def api(endpoint, method="GET", **fields):
+              cmd = ["gh", "api", repo + endpoint, "-X", method]
+              if fields:
+                  cmd.extend(["--input", "-"])
+              return json.loads(subprocess.check_output(cmd, input=json.dumps(fields).encode() if fields else None))
+
+          def require(condition, message):
+              if not condition:
+                  raise SystemExit(message)
+
+          def ready():
+              runs = {52789911818:source, 52789911837:source, 52789911886:source, 52789911897:source, 52790040369:package}
+              for run_id, head in runs.items():
+                  run = api(f"actions/runs/{run_id}")
+                  require(run["head_sha"] == head, "Unexpected workflow commit")
+                  if run["status"] != "completed":
+                      print("Waiting for", run["name"], run_id, flush=True)
+                      return False
+                  require(run["conclusion"] == "success", f"Check {run_id} did not pass")
+              return True
+
+          def publish():
+              release = api(draft)
+              require(release["tag_name"] == tag and release["name"] == title and release["target_commitish"] == source
+                      and release["draft"] and not release["prerelease"], "Draft changed")
+              require(hashlib.sha256(release["body"].encode()).hexdigest() ==
+                      "6bb9e636dec9fd33c3e94e795ea6c3db5ec5df629524b56d89db9da294c06a83", "Release notes changed")
+              expected = {
+                  "Cat-Cursor-Windows.zip": (822294, "sha256:67e547750e08a5d78a251e77b2d6f3cf68a9a733fd21616c82e1bc81063f2cf8"),
+                  "Cat-Cursor-Sounds.zip": (589957, "sha256:8a23531e44ed7fee3ddfb60bc4b09e14add24f5fec396b7123162b2ec36a9d0a"),
+                  "Cat-Cursor-Preview.mp3": (91556, "sha256:d25b4f80d5feacf6992c9156a389972bf4bcb9a632f069aa752a7e589df3756d")
+              }
+              assets = release["assets"]
+              require(len(assets) == len(expected) and all(item["state"] == "uploaded" for item in assets) and
+                      {item["name"]: (item["size"], item["digest"]) for item in assets} == expected, "Unexpected release assets")
+              require(api("git/ref/heads/main")["object"]["sha"] == source, "Main has moved on")
+              require(api("releases/latest")["id"] == 504008760, "Latest is no longer 1.6.7")
+              require(not api("git/matching-refs/tags/" + tag), "A tag already exists")
+              obj = api("git/tags", "POST", tag=tag, message=title, object=source, type="commit")
+              api("git/refs", "POST", ref="refs/tags/" + tag, sha=obj["sha"])
+              result = api(draft, "PATCH", draft=False, prerelease=False, make_latest="true")
+              require(not result["draft"] and not result["prerelease"], "Release did not go public")
+              print(result["html_url"])
+
+          for _ in range(34):
+              if ready():
+                  publish()
+                  break
+              time.sleep(30)
+          else:
+              raise SystemExit("The Windows or upload checks are still pending")
+  update:
+    needs: publish
+    if: github.repository == 'l-limon-l/cat-cursor'
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - name: Get the previous public ZIP
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: v1.6.7
+      - name: Unpack the previous public version
+        shell: pwsh
+        run: |
+          $zip = 'v1.6.7/Cat-Cursor-Windows.zip'
+          if ((Get-FileHash $zip).Hash -ne '552fc1349e48cde4080960decb10fdc133a4de279bad1f541e7bd9f8ab7395df') { throw 'Unexpected archive' }
+          Expand-Archive $zip -DestinationPath original/windows/out
+      - name: Check for updates with the shipped .NET Framework client
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = (Resolve-Path 'original/windows/out/Cat Cursor.exe').Path
+          $expected = 'a2552795f9a6754a3d6611e4a87c42998a13b72c051c6487b9097054d2125358'
+          if ((Get-FileHash $exe).Hash -ne $expected) { throw 'Unexpected client' }
+          $admin = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
+          if (!$admin.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Testing an elevated upgrade requires an elevated desktop' }
+          $app = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes($exe))
+          $feed = $app.GetType('ReleaseFeed', $true)
+          $current = $feed.GetField('Current').GetValue($null)
+          "Installed $current"
+          for ($i=0; $i -lt 5; $i++) {
+            $update = $feed.GetMethod('Latest').Invoke($null, $null)
+            if ($update) { break }
+            Start-Sleep -Seconds 12
+          }
+          if (!$update) { throw 'No newer version returned by public feed' }
+          $next = $feed.GetField('Version').GetValue($update)
+          $bytes = $feed.GetField('Exe').GetValue($update)
+          $hash = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($bytes)).Replace('-', '')
+          if ($hash -ne '956e3010cdf098debe923694241df744b51a94b8ab1e454764e2090f2c29c90c' -or $next -ne [version]'1.6.8.0') { throw 'Wrong update' }
+          "PASS $current discovered and verified $next from the public release"
+      - name: Run the actual automatic restart on an idle Windows desktop
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type -TypeDefinition @'
+          using System.Runtime.InteropServices;
+          public static class DesktopInput {
+              [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint x, uint y, uint data, System.UIntPtr extra);
+          }
+          '@
+          $exe = (Resolve-Path 'original/windows/out/Cat Cursor.exe').Path
+          $form = New-Object System.Windows.Forms.Form
+          $form.Show()
+          $form.Activate()
+          [DesktopInput]::mouse_event(1,2,1,0,[UIntPtr]::Zero)
+          $old = Start-Process $exe -ArgumentList '--background' -PassThru
+          try {
+            for ($i=0; $i -lt 1200; $i++) {
+              [System.Windows.Forms.Application]::DoEvents()
+              Start-Sleep -Milliseconds 100
+              if ($i % 20 -ne 0 -or !$old.HasExited) { continue }
+              $running = @(Get-Process 'Cat Cursor' -ErrorAction SilentlyContinue | Where-Object Path -eq $exe)
+              if ($running.Count -eq 2 -and !(Get-ChildItem -Force 'original/windows/out/.CatCursor-*')) { break }
+            }
+            if (!$old.HasExited) { throw 'Automatic restart did not begin' }
+            $version = [Reflection.AssemblyName]::GetAssemblyName($exe).Version
+            if ($running.Count -ne 2 -or $version -ne [version]'1.6.8.0' -or (Get-FileHash $exe).Hash -ne '956e3010cdf098debe923694241df744b51a94b8ab1e454764e2090f2c29c90c') { throw 'Automatic install failed' }
+            "PASS elevated 1.6.7 restarted into $version after about $([int]($i/10)) seconds"
+          } finally {
+            $form.Close()
+            Get-Process 'Cat Cursor' -ErrorAction SilentlyContinue | Where-Object Path -eq $exe | Stop-Process -Force
+            Get-ChildItem "$env:APPDATA\Cat Cursor" -Filter '*error*.txt' -ErrorAction SilentlyContinue | Get-Content
+          }
