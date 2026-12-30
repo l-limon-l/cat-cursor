@@ -1,0 +1,86 @@
+name: Compare cursor input in two Windows permission contexts
+on:
+  push:
+    branches: [release-assets]
+    paths: ['.github/workflows/check-menu-clicks.yml', 'checks/MenuInput.cs']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: e8b77c2c9b60e0bcacfb91676f6d97efcfaf3c91
+          path: src
+          persist-credentials: false
+      - name: Build two copies of the cursor fixture
+        shell: pwsh
+        run: |
+          Copy-Item checks/MenuInput.cs src/windows
+          dotnet build src/windows -c Release -o fixture -p:StartupObject=MenuInput -nologo -v q
+          if ($LASTEXITCODE) { exit 1 }
+          Copy-Item "fixture/Cat Cursor.exe" fixture/MenuInput.exe
+          Copy-Item "fixture/Cat Cursor.exe.config" fixture/MenuInput.exe.config
+      - name: Click the same full-screen menu from the test desktop
+        shell: powershell
+        working-directory: fixture
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type @'
+          using System;
+          using System.Runtime.InteropServices;
+          public static class MenuTest {
+              [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint x, uint y, uint data, UIntPtr extra);
+          }
+          '@
+          function Wait-Desktop([int]$ms) {
+            $watch = [Diagnostics.Stopwatch]::StartNew()
+            while ($watch.ElapsedMilliseconds -lt $ms) {
+              [Windows.Forms.Application]::DoEvents()
+              Start-Sleep -Milliseconds 10
+            }
+          }
+          $form = New-Object Windows.Forms.Form
+          $form.FormBorderStyle = 'None'
+          $form.StartPosition = 'Manual'
+          $form.Bounds = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $form.Show()
+          $form.Activate()
+          [Windows.Forms.Cursor]::Position = New-Object Drawing.Point(410,315)
+          [MenuTest]::mouse_event(1,1,1,0,[UIntPtr]::Zero)
+          Wait-Desktop 400
+          try {
+            $normal = Start-Process "$pwd\MenuInput.exe" -ArgumentList 'normal' -PassThru
+            # Use Windows' built-in Basic User option only to reduce the
+            # permissions of the second copy. No credentials or elevation.
+            runas /trustlevel:0x20000 "$pwd\MenuInput.exe basic"
+            $form.Activate()
+            for ($i=0; $i -lt 115; $i++) {
+              Wait-Desktop 100
+              if ((Test-Path normal-ready.txt) -and (Test-Path basic-ready.txt)) { break }
+            }
+            $form.Activate()
+            Wait-Desktop 900
+            foreach ($down in 2,8,32,2,2,2) {
+              [MenuTest]::mouse_event(1,6,1,0,[UIntPtr]::Zero)
+              Wait-Desktop 150
+              [MenuTest]::mouse_event($down,0,0,0,[UIntPtr]::Zero)
+              Wait-Desktop 90
+              [MenuTest]::mouse_event(($down * 2),0,0,0,[UIntPtr]::Zero)
+              Wait-Desktop 480
+            }
+            Set-Content finished.txt 'done'
+            for ($i=0; $i -lt 100; $i++) {
+              Wait-Desktop 100
+              if ((Test-Path normal.txt) -and (Test-Path basic.txt)) { break }
+            }
+            foreach ($copy in 'normal','basic') { if (Test-Path "$copy.txt") { "$copy  " + (Get-Content "$copy.txt" -Raw) } }
+            if ((Get-Content normal.txt -Raw) -notmatch 'left=4 right=1 middle=1 taps=6') { throw 'Same-level control failed' }
+            if ((Get-Content basic.txt -Raw) -notmatch 'limited=True') { throw 'Basic user did not see a higher-privilege window' }
+          } finally { $form.Close() }
