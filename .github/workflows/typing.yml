@@ -23,6 +23,7 @@ jobs:
           public class DesktopProbe {
               [StructLayout(LayoutKind.Sequential)] public struct Rect { public int left, top, right, bottom; }
               [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string name);
+              public static IntPtr Layer() { return FindWindow(null, "Cat Cursor layer"); }
               [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
               [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out Rect r);
           }
@@ -48,7 +49,11 @@ jobs:
             if (!$window -or $window.MainWindowHandle -ne [DesktopProbe]::GetForegroundWindow()) { throw 'Browser fixture did not receive focus' }
             [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point(700, 520)
             Start-Sleep -Seconds 2
-            $layer = [DesktopProbe]::FindWindow($null,'Cat Cursor layer')
+            $layer = [DesktopProbe]::Layer()
+            if ($layer -eq [IntPtr]::Zero) {
+              Get-ChildItem $env:CATCURSOR_DIR -Filter errors.txt | Get-Content
+              throw "No overlay, app exited = $($app.HasExited)"
+            }
             $errors = 0
             foreach ($name in 'button','input','readonly','chat') {
               if ($name -ne 'button') { [System.Windows.Forms.SendKeys]::SendWait('{TAB}'); Start-Sleep -Milliseconds 350 }
