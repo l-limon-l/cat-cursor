@@ -37,16 +37,14 @@ sealed class Rig
     const float camS = 0.42f, camC = 0.9075f;       // camera looks down about 25 degrees
     public static V2 ProjectGround(float x, float y) => new V2(x, y * camS);
 
-    // Project the toe onto the click without sending it far into the
-    // background when the cat is upright.
+    // Invert the projection at normal paw height to meet the side or bottom edge.
     public static Pose Reach(Pose p, float heading, Act tap, float x, float y, float weight)
     {
         float s = 1 - p.squash * 0.5f, ch = cos(heading), sh = sin(heading);
         V3 Aim(V3 paw, float spread)
         {
-            float forward = ((paw.x + 3.2f) * sh + paw.y * ch) * s;
-            float height = (y + spread - forward * camS) / camC;
-            if (height < 5) { height = 5; forward = (y + spread - height * camC) / camS; }
+            const float height = 5;
+            float forward = (y + spread - height * camC) / camS;
             var goal = new V3((x * ch + forward * sh) / s - 3.2f, (forward * ch - x * sh) / s,
                               (height - p.lift) / (1 + p.squash));
             return V3.Mix(paw, goal, weight);
@@ -99,15 +97,7 @@ sealed class Rig
     }
     void Leg(V3 root, V3 paw, bool front)
     {
-        // A raised shoulder rotates towards the paw along the round chest.
-        // Keep the elbow slightly bent without folding it back over the face.
-        float raised = front ? smooth((paw.z - root.z) / 18) : 0;
-        if (raised > 0)
-        {
-            var arm = paw - root;
-            root += arm.Unit * (clamp(arm.Length - 32, 0, 10) * raised);
-        }
-        var knee = V3.Mix(root, paw, 0.52f) + new V3(front ? -2 + 5 * raised : 4, 0, 0);
+        var knee = V3.Mix(root, paw, 0.52f) + new V3(front ? -2 : 4, 0, 0);
         var foot = paw + new V3(3.2f, 0, 0);
         Add(root, front ? 8 : 9.4f, knee, 6.7f, front ? Part.foreleg : Part.hindleg, 6, t1: 0.5f);
         Add(knee, 6.7f, paw, 6, front ? Part.forelow : Part.hindlow, 4, t0: 0.5f);

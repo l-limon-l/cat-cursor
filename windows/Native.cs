@@ -24,15 +24,15 @@ static class Native
     [DllImport("gdi32.dll")] public static extern bool DeleteObject(IntPtr o);
     [DllImport("gdi32.dll")] public static extern bool DeleteDC(IntPtr dc);
     [DllImport("gdi32.dll")] public static extern bool GdiFlush();
-    [DllImport("gdi32.dll")] public static extern IntPtr ExtCreateRegion(IntPtr transform, int bytes, [In] int[] data);
-    [DllImport("user32.dll")] public static extern int SetWindowRgn(IntPtr window, IntPtr region, bool redraw);
+    [DllImport("gdi32.dll", SetLastError = true)] public static extern IntPtr ExtCreateRegion(IntPtr transform, int bytes, [In] int[] data);
+    [DllImport("user32.dll", SetLastError = true)] public static extern int SetWindowRgn(IntPtr window, IntPtr region, bool redraw);
     [DllImport("user32.dll")] public static extern int GetWindowRgnBox(IntPtr window, out RECT box);
     [DllImport("user32.dll")] public static extern int SetWindowLong(IntPtr window, int index, int value);
     [DllImport("gdi32.dll")] public static extern IntPtr CreateBitmap(int w, int h, uint planes, uint bpp, byte[] bits);
 
     [DllImport("user32.dll", SetLastError = true)] public static extern bool UpdateLayeredWindow(IntPtr h, IntPtr screen, ref POINT at, ref SIZE size, IntPtr src, ref POINT from, int key, ref BLEND b, int flags);
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int how);
-    [DllImport("user32.dll")] public static extern bool SetWindowDisplayAffinity(IntPtr h, uint affinity);
+    [DllImport("user32.dll", SetLastError = true)] public static extern bool SetWindowDisplayAffinity(IntPtr h, uint affinity);
     [DllImport("user32.dll")] public static extern bool GetWindowDisplayAffinity(IntPtr h, out uint affinity);
     public static bool CanExcludeFromCapture => Environment.OSVersion.Version.Build >= 19041;
     [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int ht, int flags);
@@ -107,12 +107,16 @@ static class Reach
     }
 }
 
-/// Temporary replacements only. Leave applications' private cursors alone.
+// Shared Windows cursors (WinUser.h). Leave text, links, resizing and other specialized roles alone.
+enum PointerRole : uint
+{
+    Arrow = 32512, Starting = 32650, Link = 32649, Text = 32513,
+    Wait = 32514, Blocked = 32648, Precision = 32515, Move = 32646,
+    Horizontal = 32644, Vertical = 32645, DownRight = 32642, UpRight = 32643
+}
 static class SystemPointer
 {
-    static readonly PointerRole[] Roles = (PointerRole[])Enum.GetValues(typeof(PointerRole));
-    static readonly PointerRole[] Basic = { PointerRole.Arrow, PointerRole.Starting };
-    static bool themed;
+    static readonly PointerRole[] Replaced = { PointerRole.Arrow, PointerRole.Starting };
     static long applied;
     public static readonly IntPtr Arrow = Native.LoadCursor(IntPtr.Zero, (IntPtr)32512), Starting = Native.LoadCursor(IntPtr.Zero, (IntPtr)32650), Wait = Native.LoadCursor(IntPtr.Zero, (IntPtr)32514);
     static readonly object gate = new object(); static bool changed;
@@ -125,12 +129,10 @@ static class SystemPointer
     {
         lock (gate)
         {
-            if (themed && mark != CursorMark.dot) Restore();
-            themed = mark == CursorMark.dot;
             changed = true;
-            foreach (var role in themed ? Roles : Basic)
+            foreach (var role in Replaced)
             {
-                var c = Make(mark, scale, role);
+                var c = Make(mark, scale);
                 if (c != IntPtr.Zero && !Native.SetSystemCursor(c, (uint)role)) Native.DestroyIcon(c);
             }
             applied = Fingerprint();
@@ -141,18 +143,18 @@ static class SystemPointer
         lock (gate)
         {
             if (!changed && !force) return;
-            if (Native.SystemParametersInfo(0x57, 0, IntPtr.Zero, 0)) changed = themed = false;
+            if (Native.SystemParametersInfo(0x57, 0, IntPtr.Zero, 0)) changed = false;
         }
     }
 
-    static IntPtr Make(CursorMark? mark, double scale, PointerRole role)
+    static IntPtr Make(CursorMark? mark, double scale)
     {
         int n = Math.Max(32, Native.GetSystemMetrics(13));
         using (var s = new Surface(n, n))
         {
             s.Clear();
             if (mark.HasValue) using (var g = Graphics.FromImage(s.bmp))
-                CursorArt.Paint(g, mark.Value, n / 2f, Math.Min((float)scale, n / 23f), role);
+                CursorArt.Paint(g, mark.Value, n / 2f, Math.Min((float)scale, n / 21f));
             var pixels = new byte[n * n * 4]; Marshal.Copy(s.bits, pixels, 0, pixels.Length);
             int row = (n + 15) / 16 * 2; var mask = new byte[row * n]; for (int i = 0; i < mask.Length; i++) mask[i] = 255;
             var info = new Native.ICONINFO { x = n / 2, y = n / 2, mask = Native.CreateBitmap(n, n, 1, 1, mask), color = Native.CreateBitmap(n, n, 1, 32, pixels) };

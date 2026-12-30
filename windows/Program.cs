@@ -63,7 +63,7 @@ static class Program
             app.SessionEnding += (o, e) => { overlay.Stop(); model.Save(); };
             var wait = ThreadPool.RegisterWaitForSingleObject(show, (o, t) => app.Dispatcher.BeginInvoke(new Action(tray.OpenStudio)), null, -1, false);
             app.Run();
-            wait.Unregister(null); overlay.Stop(); model.Save(); tray.Dispose(); return 0;
+            wait.Unregister(null); overlay.Stop(); model.Save(); tray.Dispose(); OverlayLog.Flush(); return 0;
         }
     }
 
@@ -92,10 +92,12 @@ sealed class Tray : NativeWindow, IDisposable
 
     internal readonly ContextMenuStrip Menu = new ContextMenuStrip();
     internal readonly Updates Updates;
+    readonly bool logShortcut;
     public Tray(Model m, Overlay o, System.Windows.Application a, Func<ReleaseFeed> check = null, Func<bool> idle = null)
     {
         model = m; overlay = o; app = a; CreateHandle(new CreateParams());
         Native.RegisterHotKey(Handle, 1, 0x4000 | 1 | 2 | 4, 'C');       // Ctrl + Alt + Shift + C
+        logShortcut = Native.RegisterHotKey(Handle, 2, 0x4000 | 1 | 2 | 4, 'L');
         icon = new NotifyIcon { Text = "Cat Cursor", ContextMenuStrip = Menu };
         if (model.set.obsEnabled) overlay.Obs.Start(model.set);
         Updates = new Updates(model, () => Menu.Visible || studio != null && studio.WindowState != System.Windows.WindowState.Minimized,
@@ -106,7 +108,30 @@ sealed class Tray : NativeWindow, IDisposable
         Draw(); icon.Visible = true; model.Changed += Draw;
     }
     public void Notify(string text) => icon.ShowBalloonTip(5000, "Cat Cursor", text, ToolTipIcon.Info);
-    protected override void WndProc(ref Message m) { if (m.Msg == 0x312) model.Toggle(!model.set.enabled); base.WndProc(ref m); }
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == 0x312)
+        {
+            if (m.WParam == (IntPtr)1) model.Toggle(!model.set.enabled);
+            if (m.WParam == (IntPtr)2 && logShortcut) Diagnostics(false);
+        }
+        base.WndProc(ref m);
+    }
+
+    async void Diagnostics(bool reveal)
+    {
+        bool saved = await (reveal ? OverlayLog.Ready() : OverlayLog.Report(overlay.LayerHandle));
+        if (!icon.Visible) return;
+        if (!saved) { Notify(Lang.L("log.failed")); return; }
+        if (!reveal) { Notify(Lang.L("log.saved")); return; }
+        try
+        {
+            string explorer = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+            Process.Start(new ProcessStartInfo(explorer, "/select,\"" + OverlayLog.FileName + "\"") { UseShellExecute = false })?.Dispose();
+        }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception || e is IOException || e is InvalidOperationException)
+        { Notify(Lang.L("log.failed")); }
+    }
 
     /// The icon follows the chosen style.
     void Draw()
@@ -162,6 +187,13 @@ sealed class Tray : NativeWindow, IDisposable
         updates.DropDownItems.Add(action);
         updates.DropDownItems.Add(ui.Item(Lang.L("updates.auto"), Updates.Toggle, model.set.autoUpdates));
         items.Add(updates);
+        var logs = ui.Item(Lang.L("menu.diagnostics"));
+        ui.Format((ToolStripDropDownMenu)logs.DropDown);
+        var mark = ui.Item(Lang.L("log.mark"), () => Diagnostics(false));
+        if (logShortcut) mark.ShortcutKeyDisplayString = "Ctrl+Alt+Shift+L";
+        logs.DropDownItems.Add(mark);
+        logs.DropDownItems.Add(ui.Item(Lang.L("log.open"), () => Diagnostics(true)));
+        items.Add(logs);
         items.Add(new ToolStripSeparator()); items.Add(ui.Item(Lang.L("menu.quit"), app.Shutdown));
     }
     ToolStripMenuItem ObsMenu(TrayMenu ui)
@@ -209,6 +241,7 @@ sealed class Tray : NativeWindow, IDisposable
     public void Dispose()
     {
         Updates.Dispose(); overlay.Obs.Dispose(); overlay.TrayOpen = false; model.Changed -= Draw;
+        if (logShortcut) Native.UnregisterHotKey(Handle, 2);
         Native.UnregisterHotKey(Handle, 1); icon.Visible = false; icon.Dispose(); Menu.Dispose();
         if (handle != IntPtr.Zero) Native.DestroyIcon(handle);
         DestroyHandle();

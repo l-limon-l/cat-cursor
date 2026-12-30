@@ -30,6 +30,19 @@ sealed class Surface : IDisposable
         return corner >= 0x01000000u && (corner & 0xffffffu) == 0 &&
             p[w - 1] == corner && p[(h - 1) * w] == corner && p[h * w - 1] == corner;
     }
+    // Only summarise the app's own bitmap. A clean source with a broken
+    // window mask points to a different fault than an opaque D3D readback.
+    public unsafe string AlphaSummary()
+    {
+        var p = (uint*)bits;
+        int clear = 0, black = 0;
+        for (int i = 0; i < w * h; i++)
+        {
+            if (p[i] < 0x01000000u) clear++;
+            else if (p[i] == 0xff000000u) black++;
+        }
+        return $"surface={w}x{h} transparent={clear} solidBlack={black}";
+    }
     public void Dispose() { bmp.Dispose(); Native.SelectObject(dc, old); Native.DeleteObject(dib); Native.DeleteDC(dc); }
 }
 
@@ -115,7 +128,11 @@ sealed unsafe class Renderer
             if (!Try(f, to, scale, ox, oy)) { Reset(); if (!Try(f, to, scale, ox, oy)) throw new InvalidOperationException("The graphics driver stopped responding"); }
             // A successful map can still yield a corrupt alpha channel. Retry
             // the identical pose once before the overlay considers showing it.
-            if (fullSprite && to.BlackBackdrop()) Try(f, to, scale, ox, oy);
+            if (fullSprite && to.BlackBackdrop())
+            {
+                bool retried = Try(f, to, scale, ox, oy);
+                OverlayLog.Fault("black-readback", $"surface={to.w}x{to.h} software={Software} recovered={retried && !to.BlackBackdrop()}");
+            }
         }
     }
     bool Try(RigFrame f, Surface to, float scale, float ox, float oy)
@@ -128,7 +145,8 @@ sealed unsafe class Renderer
             var q = f.prims[i];
             q.a.x -= ox; q.a.y -= oy; q.b.x -= ox; q.b.y -= oy; q.sh.x -= ox; q.sh.y -= oy; q.sh.z -= ox; q.sh.w -= oy; pr[i] = q;
         }
-        Target t; try { t = For(to.w, to.h); } catch (InvalidOperationException) { return false; }
+        Target t; try { t = For(to.w, to.h); }
+        catch (InvalidOperationException e) { OverlayLog.Fault("d3d-target-failed", e.Message); return false; }
         var update = (delegate* unmanaged[Stdcall]<IntPtr, IntPtr, uint, IntPtr, void*, uint, uint, void>)Fn(ctx, 48);
         update(ctx, cbU, 0, IntPtr.Zero, &u, 0, 0); update(ctx, cbP, 0, IntPtr.Zero, pr, 0, 0);
         IntPtr rtv = t.rtv; IntPtr* cbs = stackalloc IntPtr[2]; cbs[0] = cbU; cbs[1] = cbP;
@@ -142,7 +160,8 @@ sealed unsafe class Renderer
         ((delegate* unmanaged[Stdcall]<IntPtr, uint, uint, void>)Fn(ctx, 13))(ctx, 3, 0);
         ((delegate* unmanaged[Stdcall]<IntPtr, IntPtr, IntPtr, void>)Fn(ctx, 47))(ctx, t.staging, t.tex);
         Mapped m;
-        if (((delegate* unmanaged[Stdcall]<IntPtr, IntPtr, uint, int, uint, Mapped*, int>)Fn(ctx, 14))(ctx, t.staging, 0, 1, 0, &m) < 0) return false;
+        int hr = ((delegate* unmanaged[Stdcall]<IntPtr, IntPtr, uint, int, uint, Mapped*, int>)Fn(ctx, 14))(ctx, t.staging, 0, 1, 0, &m);
+        if (hr < 0) { OverlayLog.Fault("d3d-map-failed", $"hr={hr:X8} software={Software}"); return false; }
         for (int y = 0; y < to.h; y++) System.Buffer.MemoryCopy((byte*)m.data + y * m.row, (byte*)to.bits + y * to.w * 4, to.w * 4, to.w * 4);
         ((delegate* unmanaged[Stdcall]<IntPtr, IntPtr, uint, void>)Fn(ctx, 15))(ctx, t.staging, 0);
         return true;

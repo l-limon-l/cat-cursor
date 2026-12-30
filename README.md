@@ -29,9 +29,9 @@ The app checks the latest stable [GitHub release](https://github.com/l-limon-l/c
 
 Clicks, scrolling, purring and dizzy falls have soft sound effects, and each animal has its own voice. Turn them on or off in the app's icon menu, or set the volume in the **Cursor** tab.
 
-The cat leaves room around the pointer. It reaches for the spot where you pressed the left, right or middle button, even if you move the mouse while it catches up. It keeps following if you hold a button and move away. Its steps follow the distance it travels. It stays inside the edges of the desktop and can cross between adjacent monitors. Scroll either way to see a complete somersault. A continuous scroll plays one soft swish.
+The cat leaves room around the pointer. It reaches for the spot where you pressed the left, right or middle button, even if you move the mouse while it catches up. At the top edge it taps to the side, with the click marks at the pointer. It keeps following if you hold a button and move away. Its steps follow the distance it travels. It stays inside the edges of the desktop and can cross between adjacent monitors. Scroll either way to see a complete somersault. A continuous scroll plays one soft swish.
 
-In **Cursor**, choose a dot, ring, cross or paw. **Dot** has 12 shapes for standard Windows pointers. Look for a blue ring over links, an I-beam over text, arrows for moving and resizing, a clock when busy and a red slash for blocked actions. The centre always marks the click point. Apps that provide their own cursors can still show them.
+In **Cursor**, choose a dot, ring, cross or paw. The marker replaces the normal arrow and the arrow with a spinner. **Dot** stays a simple dot. Windows keeps its own cursors for text, links, resizing and other actions. Apps that provide their own cursors can still show them.
 
 After a few seconds of quiet, the cat can roll onto its back and bat the air, wash its face, knead or wiggle and pounce. Try each move under the preview in **Customize**. These moves also appear in the game corner. After seven seconds, the cat can scoot a short distance on its bottom and look back. Move the mouse to call it back. Disable **Cursor → Wander near an idle pointer** to keep it beside you.
 
@@ -49,6 +49,12 @@ In **Cursor → Go to the corner**, choose when the cat moves to the lower right
 The Windows desktop and taskbar never trigger a trip to the corner. Turn both options off to disable trips altogether. The cat slows down as it arrives, sits for a few seconds, then picks a few things to do before napping. It can stretch, scurry, scoot, play or give a silent meow. It comes back when the hidden pointer reappears and unlocks or the visible pointer moves. You can turn naps off or select no toy.
 
 **Cursor → Hide in screenshots** is optional. It excludes the cat, trails and yarn from compatible screenshots and recordings on Windows 10 version 2004 or newer. Capture software that ignores the Windows setting can still record them.
+
+### If a black rectangle appears
+
+Press **Ctrl + Alt + Shift + L** while the rectangle is visible. You can leave the mouse still. You can also choose **Diagnostics → Mark black background** in the tray. Then choose **Diagnostics → Show log in Explorer** to find `%APPDATA%\Cat Cursor\overlay.log`.
+
+The app records detected rendering failures automatically. A manual report adds up to one minute of recent measurements, including the animation, transparency, window mask and renderer. This also helps when Windows reports success despite a visible glitch. Logs stay on this PC. They contain no screenshots, typed text or window titles. The app keeps the current log and one previous log, up to 512 KiB each.
 
 ### OBS Studio and Game Capture
 
@@ -84,7 +90,7 @@ Six heroes join the original twelve. Voltpaw leaves lightning, Emberfox fire, Fr
 
 ![The language picker, where every language has its own meow](docs/languages.png)
 
-English, 简体中文, Français, 日本語 and Español. The app follows your computer, and the speech bubble at the top of its window changes it.
+English, 简体中文, Français, 日本語, Español and Русский. The app follows your computer, and the speech bubble at the top of its window changes it.
 
 Yours isn't there? Click the speech bubble, then **Create a language…**. You get a small text file to translate, and **Add a language…** puts it in the app right away. To share it with everyone, see [how to translate](Languages/README.md).
 

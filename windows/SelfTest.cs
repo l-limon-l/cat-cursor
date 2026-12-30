@@ -371,9 +371,15 @@ static class SelfTest
         Check("cross a shared edge without jumping", screens.Fit(new P2(0, 300), 1, cat, false).x == 0 &&
             stacked.Fit(new P2(-600, 880), 1, cat, false).y == 880);
         Check("keep clear of gaps between offset monitors", screens.Fit(new P2(-2, -100), 1, cat, false).x <= -50);
+        bool SideTap(Follower f, RigFrame shown)
+        {
+            var normal = Still.Frame(f.anim, style);
+            return shown.head.Equals(normal.head) && shown.paw.Equals(normal.paw) &&
+                   shown.bones[0].SequenceEqual(normal.bones[0]) && shown.bones[1].SequenceEqual(normal.bones[1]);
+        }
         foreach (var button in new[] { Act.leftPaw, Act.rightPaw, Act.bothPaws })
         {
-            double worst = 0, nearest = 0; int hits = 0;
+            double worst = 0, nearest = 0; int hits = 0, high = 0; bool sideways = true;
             foreach (var point in new[] {
                 new Point(-1920,350), new Point(-1,350), new Point(-960,-200), new Point(-960,879),
                 new Point(-1920,-200), new Point(-1,-200), new Point(-1920,879), new Point(-1,879),
@@ -401,13 +407,21 @@ static class SelfTest
                     var feet = screen.Place(f, style, dpi, out var tap);
                     double z = dpi * f.size * f.shrink;
                     double Dist(V2 v) => M.hypot(feet.x + z * (v.x - Rig.OriginX) - point.X, feet.y - z * (v.y - Rig.OriginY) - point.Y);
+                    worst = Math.Max(worst, Dist(tap.impact.Value));
+                    if (feet.y > -f.pos.y * dpi)
+                    {
+                        high++;
+                        sideways &= SideTap(f, tap);
+                        continue;
+                    }
                     worst = Math.Max(worst, Dist(tap.paw));
                     double Toe(int which) => Dist(tap.bones[which][3]) / z;
                     nearest = Math.Max(nearest, button == Act.leftPaw ? Toe(0) : button == Act.rightPaw ? Toe(1) : Math.Max(Toe(0), Toe(1)));
                 }
                 if (landed) hits++;
             }
-            Check($"rendered {button} hits all edges and corners", hits == 108 && worst < 0.05 && nearest < 10,
+            Check($"{button} stays sideways when constrained by the top edge", high > 0 && sideways);
+            Check($"rendered {button} reaches side and bottom targets and marks every press", hits == 108 && worst < 0.05 && nearest < 10,
                   $"{hits} hits, worst error {worst:0.000}px, toe {nearest:0.00}");
         }
         // The pointer already moved to the other screen before a short
@@ -426,14 +440,15 @@ static class SelfTest
             var feet = screens.Place(cross, style, dpi, out var hit);
             double z = dpi * cross.size;
             landedAcross = M.hypot(feet.x + z * (hit.paw.x - Rig.OriginX) + 1, feet.y - z * (hit.paw.y - Rig.OriginY) + 35) < 0.05 &&
-                           feet.x < 0 && hit.impact.HasValue;
+                           feet.x < 0 && hit.impact.HasValue &&
+                           M.hypot(feet.x + z * (hit.bones[0][3].x - Rig.OriginX) + 1, feet.y - z * (hit.bones[0][3].y - Rig.OriginY) + 35) < 5;
             break;
         }
         Check("press survives moving across a staggered DPI boundary", landedAcross);
         foreach (int fps in new[] { 30, 60, 144 })
         {
-            bool released = true;
-            double longest = 0, miss = 0;
+            bool released = true, sideways = true;
+            double miss = 0;
             int impacts = 0;
             foreach (int x in new[] { -1919, -960, -1 })
             {
@@ -448,22 +463,21 @@ static class SelfTest
                     if (i == 0) m.leftClicks++;
                     f.step(1.0 / fps, m);
                     var feet = screen.Place(f, style, 1, out var swat);
-                    var arm = swat.bones[0];
-                    if (f.anim.act == Act.leftPaw)
-                        longest = Math.Max(longest, M.hypot(arm[0].x - arm[3].x, arm[0].y - arm[3].y));
+                    if (f.anim.act == Act.leftPaw) sideways &= SideTap(f, swat);
                     if (f.Contact.HasValue)
                     {
                         if (!previous) impacts++;
-                        miss = Math.Max(miss, M.hypot(feet.x + (arm[3].x - Rig.OriginX) * f.size - x,
-                                                     feet.y - (arm[3].y - Rig.OriginY) * f.size + 199));
+                        var mark = swat.impact.Value;
+                        miss = Math.Max(miss, M.hypot(feet.x + (mark.x - Rig.OriginX) * f.size - x,
+                                                     feet.y - (mark.y - Rig.OriginY) * f.size + 199));
                     }
                     previous = f.Contact.HasValue;
                     if (i >= fps) released &= !f.anim.act.IsTap() && !previous && f.anim.act != Act.drag;
                 }
             }
-            Check($"holding left at the top lands once, then lowers the paw at {fps} fps",
-                released && impacts == 3 && miss < 5 && longest < 46,
-                $"{impacts} hits, toe {miss:0.0}px, reach {longest:0.0}");
+            Check($"holding left at the top taps sideways only once at {fps} fps",
+                released && sideways && impacts == 3 && miss < 0.05,
+                $"{impacts} hits, mark {miss:0.00}px, normal pose {sideways}");
         }
     }
 
@@ -867,11 +881,16 @@ static class SelfTest
         a1.set.cornerIdle = true; a1.set.cornerCapture = false;
         a1.Save(); var b1 = new Model(); Check("corner preferences survive a restart", b1.set.cornerIdle && !b1.set.cornerCapture);
         Check("pointer and typing settings survive a restart", b1.set.marker == CursorMark.paw && !b1.set.watchTyping); Check("settings and styles survive a restart", b1.custom.Count == 1 && b1.Current.Key == a1.Current.Key && !b1.set.sounds && b1.set.soundVolume == 0.3); b1.Remove(b1.Current); Check("delete falls back to Midnight", b1.custom.Count == 0 && b1.Current.id == "midnight"); b1.Save();
-        var en = Lang.English.texts; var ids = Lang.All.Where(l => l.file == null).Select(l => l.id).ToArray(); Check("ships five languages", new[] { "en", "zh-Hans", "fr", "ja", "es" }.All(ids.Contains), string.Join(" ", ids));
+        var en = Lang.English.texts; var ids = Lang.All.Where(l => l.file == null).Select(l => l.id).ToArray(); Check("ships six languages", new[] { "en", "zh-Hans", "fr", "ja", "es", "ru" }.All(ids.Contains), string.Join(" ", ids));
         foreach (var l in Lang.All.Where(l => l.file == null && l.id != "en")) { var gone = en.Keys.Where(k => Language.Base(k) == k && !l.texts.ContainsKey(k)).ToArray(); Check(l.code + " is complete", gone.Length == 0, string.Join(" ", gone)); }
         var need = Enum.GetNames(typeof(Act)).Select(x => "move." + x).Concat(Enum.GetNames(typeof(CursorMark)).Select(x => "marker." + x)).Concat(Enum.GetNames(typeof(Plaything)).Select(x => "toy." + x)).Concat(Enum.GetNames(typeof(Animal)).Select(x => "animal." + x)).Concat(Enum.GetNames(typeof(Pattern)).Select(x => "pattern." + x)).Concat(Enum.GetNames(typeof(Accessory)).Select(x => "wear." + x)).Concat(Style.Builtins.Select(x => "style." + x.id)).Where(k => !en.ContainsKey(k)).ToArray(); Check("every move and style has a text", need.Length == 0, string.Join(" ", need));
         Lang.Use("en"); Check("English stays as it was", Style.Builtins.All(x => x.Title == x.name && x.Says == x.word) && Lang.L("menu.off") == "Turn off" && Lang.L("cursor.login") == "Open when I sign in");
         string Finds(params string[] w) => Lang.Match(w)?.id;
+        Lang.Use("ru");
+        Check("Russian follows Windows and translates the tray, settings and updates",
+              Finds("ru-RU") == "ru" && Finds("ru_KZ") == "ru" && Lang.Now.name == "Русский" &&
+              Lang.L("marker.dot") == "Точка" && Lang.L("menu.updates") == "Обновления" &&
+              Lang.L("updates.install", "version", "2.0") == "Перезапустить и установить 2.0");
         Check("follows the computer", Finds("fr-CA") == "fr" && Finds("zh-CN") == "zh-Hans" && Finds("es-MX") == "es" && Finds("ja") == "ja" && Finds("xx", "ja-JP") == "ja" && Finds("en-GB", "fr") == "en" && Finds("") == null); Check("Traditional Chinese readers don't get Simplified", Finds("zh-Hant-TW") == null && Finds("zh-HK") == null);
         Lang.Use("fr"); var own = Style.Builtins[8].Copy(); string was = own.Title; own.id = "X"; own.word = "Hello"; Check("built-in styles are translated, own names and words are not", was == "Ours" && own.Title == "Bear" && own.Says == "Hello" && Style.Builtins[8].Says == "GROAR !");
         Check("a copy of a copy keeps its name", Model.CopyName("Ours") == "Ours à moi" && Model.CopyName("Ours à moi") == "Ours à moi"); Check("fills in words", Lang.L("delete.ask", "name", "{name} $1") == "Supprimer « {name} $1 » ?");
@@ -957,9 +976,10 @@ static class SelfTest
         var cursor = new Native.CURSORINFO { size = System.Runtime.InteropServices.Marshal.SizeOf(typeof(Native.CURSORINFO)) };
         Check("the mouse has a visible system pointer", Native.GetCursorInfo(ref cursor) && !FullScreen.Hidden(cursor), cursor.flags);
         o.Start(); Thread.Sleep(1500); long dot = SystemPointer.Fingerprint(); Check("the arrow turns into a dot", dot != arrow);
-        Check("all dot states have distinct live Windows shapes",
-              roles.Select(role => SystemPointer.Fingerprint(role)).Distinct().Count() == roles.Length &&
-              roles.All(role => SystemPointer.Fingerprint(role) != original[role]));
+        bool NativePointers() => roles.Where(role => role != PointerRole.Arrow && role != PointerRole.Starting)
+                                      .All(role => SystemPointer.Fingerprint(role) == original[role]);
+        Check("arrow and starting share one dot, specialized pointers stay native",
+              SystemPointer.Fingerprint(PointerRole.Starting) == dot && NativePointers());
         Check("no need to reapply an unchanged theme", !SystemPointer.NeedsRefresh);
         bool Saw(Act a) { lock (seen) return seen.Contains(a); }
         for (int i = 0; i < 40; i++) { Move(0.3 + i * 0.01, 0.5); Thread.Sleep(15); } Thread.Sleep(900); Native.GetCursorPos(out var at); Check("simulated mouse moves the pointer", Math.Abs(at.x - 0.69 * area.Width) < 5, at.x); Check("follows the real pointer", Saw(Act.run) || Saw(Act.walk)); double S = Native.Scale(at);
@@ -1014,8 +1034,7 @@ static class SelfTest
         {
             model.set.marker = marker;
             Check("switches the live marker to " + marker, Soon(() => { var id = SystemPointer.Fingerprint(); return id != arrow && shapes.Add(id); }));
-            Check("specialized pointers return with " + marker, roles.Where(role => role != PointerRole.Arrow && role != PointerRole.Starting)
-                .All(role => SystemPointer.Fingerprint(role) == original[role]));
+            Check("specialized pointers stay native with " + marker, NativePointers());
         }
         model.set.marker = CursorMark.dot;
         o.hearing = () => Hearing.administrator; Thread.Sleep(350); Check("the dot is back in an administrator program", Soon(() => SystemPointer.Fingerprint() == dot));

@@ -46,50 +46,27 @@ sealed class DisplayArea
         var press = cat.TapSpot;
         var anchor = new Point((int)Math.Round(press.x * dpi), (int)Math.Round(-press.y * dpi));
         var feet = Fit(raw, scale, frame, picture, anchor);
-        V2 Impact() => new V2(Rig.OriginX + (float)((anchor.X - feet.x) / scale),
-                              Rig.OriginY + (float)((feet.y - anchor.Y) / scale));
-        if (picture || feet.x == raw.x && feet.y == raw.y)
+        var mark = new V2(Rig.OriginX + (float)((anchor.X - feet.x) / scale),
+                          Rig.OriginY + (float)((feet.y - anchor.Y) / scale));
+        // Keep the regular sideways tap for high clicks. Even near a corner
+        // a low target can still be reached horizontally along the ground.
+        if (!picture && cat.Plant > 0 && mark.y <= Rig.OriginY + 5 && (feet.x != raw.x || feet.y < raw.y))
         {
-            frame.impact = Impact();
-            return feet;
-        }
-
-        var a = cat.anim;
-        Pose pose = a.pose;
-        float side = M.cos(a.heading) < 0 ? -1 : 1;
-        float height = (float)((feet.y - anchor.Y) / scale);
-        float swing = M.smooth(a.t / 0.145f) * (1 - M.smooth((a.t - 0.25f) / 0.13f));
-        float up = M.smooth((height - 5) / 50) * swing;
-        float aside = M.smooth((height + 8) / 28) * (1 - M.smooth((height - 36) / 43)) * swing;
-        float heading = a.heading + M.wrapAngle((side > 0 ? -0.55f : -M.PI + 0.55f) - a.heading) * up;
-        RigFrame Build() => Rig.Build(pose, style, heading, a.eyes, -1, a.time, wind: a.wind);
-        if (up > 0 || aside > 0)
-        {
-            pose.RearUp(side, up);
-            // At eye level, leave a clear path past the cheek.
-            pose.head.x -= 6 * aside;
-            frame = Build();
-            float offset = 33 + aside * 13;
-            var stance = new P2(raw.x + (anchor.X - side * offset * scale - raw.x) * M.max(aside, up), raw.y);
-            feet = Fit(stance, scale, frame, false, anchor, up);
-        }
-        float reach = M.max(cat.Plant, up * M.smooth((a.t - 0.035f) / 0.12f) * (1 - M.smooth((a.t - 0.23f) / 0.105f)));
-        if (reach > 0)
-        {
-            var mark = Impact();
-            pose = Rig.Reach(pose, heading, a.act, mark.x - Rig.OriginX - 2 * side, mark.y - Rig.OriginY - 4 * up, reach);
-            frame = Build();
+            var a = cat.anim;
+            float side = M.cos(a.heading) < 0 ? -1 : 1;
+            var pose = Rig.Reach(a.pose, a.heading, a.act, mark.x - Rig.OriginX - 2 * side, mark.y - Rig.OriginY, cat.Plant);
+            frame = Rig.Build(pose, style, a.heading, a.eyes, -1, a.time, wind: a.wind);
             if (cat.Contact.HasValue) frame.paw = mark;
         }
-        frame.impact = Impact();
+        frame.impact = mark;
         return feet;
     }
 
-    public P2 Fit(P2 feet, double scale, RigFrame frame, bool picture, Point? anchor = null, float up = 0)
+    public P2 Fit(P2 feet, double scale, RigFrame frame, bool picture, Point? anchor = null)
     {
         // A stable minimum footprint prevents breathing and footsteps moving the whole
         // overlay. Extend it for long tails, ears, accessories and unusual poses.
-        double left = 51 - 20 * up, right = left, top = 96 - 32 * up, bottom = 21;
+        double left = 51, right = left, top = 96, bottom = 21;
         if (picture) { left = right = 74; top = 112; bottom = 32; }
         else
         {

@@ -49,16 +49,25 @@ sealed class LayerShape
         return true;
     }
 
+    public string Summary => $"mask={data[2]}[{data[4]},{data[5]},{data[6]},{data[7]}]";
+
     public bool Apply(IntPtr window, Surface s, int inset, bool reset)
     {
-        // Windows may have dropped our clipping region while the pose was
-        // unchanged. The cached scanlines alone cannot tell us that.
-        if (!Trace(s.bits, s.w, s.h, inset) && !reset &&
-            Native.GetWindowRgnBox(window, out var box) != 0 &&
-            box.l == data[4] && box.t == data[5] && box.r == data[6] && box.b == data[7]) return true;
+        // Compare the last submitted mask before Trace overwrites it. This
+        // catches a lost region even when the cat is breathing or moving.
+        if (applied && !reset)
+        {
+            int type = Native.GetWindowRgnBox(window, out var box);
+            reset = type == 0 || box.l != data[4] || box.t != data[5] || box.r != data[6] || box.b != data[7];
+            if (reset)
+                OverlayLog.Fault("region-lost", $"surface={s.w}x{s.h} inset={inset} {Summary} region={type}[{box.l},{box.t},{box.r},{box.b}]");
+        }
+        if (!Trace(s.bits, s.w, s.h, inset) && !reset) return true;
         IntPtr region = Native.ExtCreateRegion(IntPtr.Zero, 32 + data[3], data);
         applied = region != IntPtr.Zero && Native.SetWindowRgn(window, region, false) != 0;
         if (applied) return true; // Windows owns the region after a successful call.
+        int error = System.Runtime.InteropServices.Marshal.GetLastWin32Error();
+        OverlayLog.Fault(region == IntPtr.Zero ? "region-create-failed" : "region-apply-failed", $"win32={error} {Summary}");
         if (region != IntPtr.Zero) Native.DeleteObject(region);
         return false;
     }

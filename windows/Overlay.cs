@@ -15,11 +15,14 @@ class Layer : NativeWindow, IDisposable
     public Rectangle Bounds { get; private set; }
     public byte Alpha { get; private set; }
     public Bitmap Picture => s?.bmp;
+    public string Diagnostics => $"{s.AlphaSummary()} opacity={Alpha} visible={Visible} failed={failed} {shape.Summary} {OverlayLog.Window(Handle)}";
     public Layer(bool clickable, string caption = "Cat Cursor layer") => CreateHandle(new CreateParams { Caption = caption, Style = unchecked((int)0x80000000), ExStyle = 0x80000 | 0x8 | 0x80 | 0x08000000 | (clickable ? 0 : 0x20) });
     public void Exclude(bool hide)
     {
         // WDA_EXCLUDEFROMCAPTURE. Older Windows versions would draw a black box.
-        if (hide != excluded && Native.SetWindowDisplayAffinity(Handle, hide ? 0x11u : 0u)) excluded = hide;
+        if (hide == excluded) return;
+        if (Native.SetWindowDisplayAffinity(Handle, hide ? 0x11u : 0u)) excluded = hide;
+        else OverlayLog.Fault("capture-setting-failed", $"win32={System.Runtime.InteropServices.Marshal.GetLastWin32Error()} hide={hide}");
     }
     public Surface Canvas(int w, int h) { if (s == null || s.w != w || s.h != h) { s?.Dispose(); s = new Surface(w, h); } return s; }
     void HideFailedFrame()
@@ -31,13 +34,18 @@ class Layer : NativeWindow, IDisposable
     {
         // Keep the last valid image in Windows. Do not export a damaged
         // source to OBS or replace the outline with a solid rectangle.
-        if (alpha > 0 && s.BlackBackdrop()) { Alpha = 0; return; }
+        if (alpha > 0 && s.BlackBackdrop())
+        {
+            OverlayLog.Fault("black-frame-rejected", $"surface={s.w}x{s.h} {shape.Summary}");
+            Alpha = 0; return;
+        }
         int skip = inset && LayerShape.CanInset(s) ? 1 : 0;
         var at = new Native.POINT { x = x + skip, y = y }; var from = new Native.POINT { x = skip }; var size = new Native.SIZE { w = s.w - skip, h = s.h };
         var b = new Native.BLEND { alpha = (byte)Math.Round(255 * Math.Max(0, Math.Min(1, alpha))), format = 1 };
         bool Submit() => Native.UpdateLayeredWindow(Handle, IntPtr.Zero, ref at, ref size, s.dc, ref from, 0, ref b, 2);
         if (!Submit())
         {
+            int error = System.Runtime.InteropServices.Marshal.GetLastWin32Error();
             // An external change to layered-window attributes can disable
             // UpdateLayeredWindow until WS_EX_LAYERED is cleared and set again.
             HideFailedFrame();
@@ -46,7 +54,10 @@ class Layer : NativeWindow, IDisposable
             Native.SetWindowLong(Handle, style, flags & ~layered);
             Native.SetWindowLong(Handle, style, flags | layered);
             if (excluded) Native.SetWindowDisplayAffinity(Handle, 0x11u);
-            if (!Submit()) return;
+            bool recovered = Submit();
+            int retry = recovered ? 0 : System.Runtime.InteropServices.Marshal.GetLastWin32Error();
+            OverlayLog.Fault("layer-submit-failed", $"win32={error} flags={flags:X} recovered={recovered} retry={retry} surface={s.w}x{s.h} inset={skip}");
+            if (!recovered) return;
         }
         if (b.alpha != 0 && !shape.Apply(Handle, s, skip, failed)) { HideFailedFrame(); return; }
         Bounds = new Rectangle(x, y, s.w, s.h); Alpha = b.alpha;
@@ -390,6 +401,14 @@ sealed class Overlay
             bool desktop = true, fullScreen = false;
             bool away = false, locked = false;
             var clock = System.Diagnostics.Stopwatch.StartNew();
+            double sampleAt = 0;
+            int frames = 0;
+            int Flush()
+            {
+                int hr = Native.DwmFlush();
+                if (hr != 0) OverlayLog.Fault("dwm-flush-failed", $"hr={hr:X8}");
+                return hr;
+            }
             while (!stop)
             {
                 // An 8 kHz mouse can keep posting while we drain the queue.
@@ -547,7 +566,16 @@ sealed class Overlay
                     // A stalled desktop surface can stay black until the next
                     // move. Refresh its bounds at rest without moving the cat.
                     bool inset = quiet && (Environment.TickCount & 256) != 0;
-                    win.Present(left, bottom - h, fade * model.set.opacity, inset); watch?.Invoke(scripted, c, follower);
+                    win.Present(left, bottom - h, fade * model.set.opacity, inset);
+                    frames++;
+                    if (now >= sampleAt)
+                    {
+                        string backend = style.animal == Animal.picture ? "image" : Renderer.Shared.Software ? "WARP" : "D3D11";
+                        OverlayLog.Sample($"pose={follower.anim.act} quiet={quiet} fullscreen={fullScreen} dpi={Math.Round(S * 96)} " +
+                            $"backend={backend} frames={frames} inset={inset} exclude={model.set.hideInCaptures} {win.Diagnostics}");
+                        sampleAt = now + 0.5;
+                    }
+                    watch?.Invoke(scripted, c, follower);
                 }
                 else win.Present(left, bottom - h, 0);
                 yarn.Pause(rest || away, at);
@@ -564,12 +592,12 @@ sealed class Overlay
                     // Wait for composition just like the moving path, within
                     // the existing idle frame budget.
                     double start = clock.Elapsed.TotalSeconds;
-                    Native.DwmFlush();
+                    Flush();
                     int delay = follower.anim.act == Act.sleep ? 55 : 26;
                     int leftMs = delay - (int)((clock.Elapsed.TotalSeconds - start) * 1000);
                     if (leftMs > 0) Thread.Sleep(leftMs);
                 }
-                else if (Native.DwmFlush() != 0) Thread.Sleep(15);
+                else if (Flush() != 0) Thread.Sleep(15);
             }
             LayerHandle = IntPtr.Zero; yarn.Remove();
         }

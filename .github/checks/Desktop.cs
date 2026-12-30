@@ -164,6 +164,10 @@ static class DesktopCheck
             Pump(250);
             Transparency(center, form.BackColor);
             Sitting(center, form.BackColor);
+            OverlayLog.Flush();
+            string faults = File.ReadAllText(OverlayLog.FileName);
+            Require(faults.Contains("region-lost") && faults.Contains("black-frame-rejected") &&
+                    faults.Contains("layer-submit-failed") && faults.Contains("recovered=True"), "records mask, black bitmap and layer reset faults");
             Cursor.Position = center;
             long arrow = SystemPointer.Fingerprint();
             overlay.Start();
@@ -184,24 +188,35 @@ static class DesktopCheck
                 Require(Native.GetWindowDisplayAffinity(layer, out affinity) && affinity == 0, "capture restored without restarting");
                 PauseTest(overlay, model, center);
                 var menu = tray.Menu;
-                for (int i = 0; i < 2; i++)
+                for (int i = 0; i < 3; i++)
                 {
+                    if (i == 2) model.Speak("ru");
                     menu.Show(new Point(center.X - 100, center.Y - 110));
                     Pump(450);
                     Require(menu.Visible && !IsWindowVisible(layer) && SystemPointer.Fingerprint() == arrow, "menu owns the arrow");
-                    Shot(Rectangle.Inflate(menu.Bounds, 12, 12), "tray").Dispose();
+                    Shot(Rectangle.Inflate(menu.Bounds, 12, 12), i == 2 ? "ru-tray" : "tray").Dispose();
                     var sub = menu.Items.OfType<ToolStripMenuItem>().Single(x => x.Text == Lang.L(i == 0 ? "menu.style" : "menu.updates"));
                     sub.ShowDropDown(); Pump(500);
                     Require(sub.DropDown.Visible && !IsWindowVisible(layer), "submenu stays clear");
-                    Shot(Rectangle.Inflate(Rectangle.Union(menu.Bounds, sub.DropDown.Bounds), 8, 8), i == 0 ? "styles" : "updates").Dispose();
+                    Shot(Rectangle.Inflate(Rectangle.Union(menu.Bounds, sub.DropDown.Bounds), 8, 8), i == 0 ? "styles" : i == 1 ? "updates" : "ru-updates").Dispose();
                     if (i == 1) sub.DropDownItems[2].PerformClick();
+                    if (i == 2) Require(sub.Text == "Обновления" && sub.DropDownItems[2].Text == "Автообновление", "Russian tray and updates submenu");
+                    if (i == 2)
+                    {
+                        sub.HideDropDown();
+                        var logs = menu.Items.OfType<ToolStripMenuItem>().Single(x => x.Text == "Диагностика");
+                        logs.ShowDropDown(); Pump(300);
+                        Require(((ToolStripMenuItem)logs.DropDownItems[0]).ShortcutKeyDisplayString == "Ctrl+Alt+Shift+L", "registered the reporting shortcut");
+                        Shot(Rectangle.Inflate(Rectangle.Union(menu.Bounds, logs.DropDown.Bounds), 8, 8), "ru-diagnostics").Dispose();
+                    }
                     menu.Close(); Pump(500);
                     Require(!overlay.TrayOpen && IsWindowVisible(layer) && SystemPointer.Fingerprint() != arrow, "cat returns after menu");
                 }
                 model.set.hideInCaptures = true;
                 model.Save();
                 var copy = new Model();
-                Require(!copy.set.autoUpdates && copy.set.hideInCaptures, "tray and capture preferences saved");
+                Require(!copy.set.autoUpdates && copy.set.hideInCaptures && copy.set.language == "ru", "tray, language and capture preferences saved");
+                model.Speak("en");
                 model.set.hideInCaptures = false;
                 form.Activate();
                 MenuClicks(overlay, model, center);
@@ -218,6 +233,20 @@ static class DesktopCheck
                 Require(report.DropDown.Visible && report.DropDownItems.Count == 5, "tray explains different permissions");
                 Shot(Rectangle.Inflate(Rectangle.Union(menu.Bounds, report.DropDown.Bounds), 8, 8), "clicks").Dispose();
                 menu.Close();
+                Pump(600);
+                var pointer = Cursor.Position;
+                var keys = new[] { 0x11, 0x12, 0x10, (int)'L' };
+                foreach (int code in keys.Concat(keys.Reverse()).Select((k, i) => i < 4 ? k : -k))
+                {
+                    var input = new Native.MOUSEINPUT { type = (IntPtr)1, dx = Math.Abs(code), dy = code > 0 ? 0 : 2 };
+                    Native.SendInput(1, new[] { input }, Marshal.SizeOf(typeof(Native.MOUSEINPUT)));
+                }
+                Pump(600); OverlayLog.Flush();
+                string log = File.ReadAllText(OverlayLog.FileName);
+                Require(log.Contains("user-black-background") && log.Contains("transparent=") && log.Contains("backend=") &&
+                        log.Contains("region=") && !log.Contains(model.set.obsKey) && Cursor.Position == pointer && model.set.enabled,
+                        "hotkey saves rendering history without moving the mouse, disabling the cat or exposing OBS credentials");
+                File.Copy(OverlayLog.FileName, "overlay.log", true);
             }
             finally { overlay.Stop(); }
         }
@@ -305,11 +334,20 @@ static class DesktopCheck
                 var paw = frame.paw;
                 if (!GetWindowRect(overlay.LayerHandle, out var layer)) return;
                 double z = cat.size * cat.shrink * scale;
-                error = M.hypot(layer.l + paw.x*z - goal.X, layer.b - paw.y*z - goal.Y);
-                // Check actual image coverage too. A misplaced leg cannot
-                // pass this check just by moving the effect's anchor.
-                for (int y = goal.Y - layer.t - 2; y <= goal.Y - layer.t + 2; y++)
-                for (int x = goal.X - layer.l - 2; x <= goal.X - layer.l + 2; x++)
+                bool top = edge == "top" || edge == "held-top";
+                var target = top ? frame.impact.Value : paw;
+                error = M.hypot(layer.l + target.x*z - goal.X, layer.b - target.y*z - goal.Y);
+                // A high click gets the usual side tap below it. Check actual
+                // paw pixels independently of the flash at the press location.
+                Point pad = goal;
+                if (top)
+                {
+                    var normal = Still.Frame(cat.anim, model.Current).paw;
+                    pad = new Point((int)Math.Round(layer.l + normal.x*z), (int)Math.Round(layer.b - normal.y*z));
+                    if (!normal.Equals(paw) || pad.Y < goal.Y + 40*z) error = double.PositiveInfinity;
+                }
+                for (int y = pad.Y - layer.t - 2; y <= pad.Y - layer.t + 2; y++)
+                for (int x = pad.X - layer.l - 2; x <= pad.X - layer.l + 2; x++)
                     if (x >= 0 && x < bitmap.w && y >= 0 && y < bitmap.h && bitmap.bmp.GetPixel(x, y).A > 180) ink++;
                 if (edge != null) bitmap.bmp.Save("edge-" + edge + ".png", System.Drawing.Imaging.ImageFormat.Png);
                 hit.Set();
