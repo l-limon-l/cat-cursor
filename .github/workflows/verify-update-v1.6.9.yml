@@ -1,0 +1,92 @@
+name: Verify automatic updates to Cat Cursor 1.6.9
+on:
+  push:
+    branches: [release-assets]
+    paths: ['.github/workflows/verify-update-v1.6.9.yml']
+permissions:
+  contents: read
+jobs:
+  update:
+    if: github.repository == 'l-limon-l/cat-cursor'
+    runs-on: windows-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - client: '1.6.7'
+            zip: '552fc1349e48cde4080960decb10fdc133a4de279bad1f541e7bd9f8ab7395df'
+            exe: 'a2552795f9a6754a3d6611e4a87c42998a13b72c051c6487b9097054d2125358'
+          - client: '1.6.8'
+            zip: '67e547750e08a5d78a251e77b2d6f3cf68a9a733fd21616c82e1bc81063f2cf8'
+            exe: '956e3010cdf098debe923694241df744b51a94b8ab1e454764e2090f2c29c90c'
+    steps:
+      - name: Get the previous ZIP
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: v${{ matrix.client }}
+      - name: Unpack the previous version
+        shell: pwsh
+        run: |
+          $zip = 'v${{ matrix.client }}/Cat-Cursor-Windows.zip'
+          if ((Get-FileHash $zip).Hash -ne '${{ matrix.zip }}') { throw 'Unexpected archive' }
+          Expand-Archive $zip -DestinationPath original/windows/out
+      - name: Check for updates with the shipped .NET Framework client
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = (Resolve-Path 'original/windows/out/Cat Cursor.exe').Path
+          $expected = '${{ matrix.exe }}'
+          if ((Get-FileHash $exe).Hash -ne $expected) { throw 'Unexpected client' }
+          $admin = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
+          if (!$admin.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Testing an elevated upgrade requires an elevated desktop' }
+          $app = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes($exe))
+          $feed = $app.GetType('ReleaseFeed', $true)
+          $current = $feed.GetField('Current').GetValue($null)
+          "Installed $current"
+          for ($i=0; $i -lt 5; $i++) {
+            $update = $feed.GetMethod('Latest').Invoke($null, $null)
+            if ($update) { break }
+            Start-Sleep -Seconds 12
+          }
+          if (!$update) { throw 'No newer version returned by public feed' }
+          $next = $feed.GetField('Version').GetValue($update)
+          $bytes = $feed.GetField('Exe').GetValue($update)
+          $hash = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($bytes)).Replace('-', '')
+          if ($hash -ne 'b074db02eb3d3a99ed10e5f3b6fe7a6a2565eebb38a08a13aaad1c7d46fd4396' -or $next -ne [version]'1.6.9.0') { throw 'Wrong update' }
+          "PASS $current discovered and verified $next from the public release"
+      - name: Run the actual automatic restart on an idle Windows desktop
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type -TypeDefinition @'
+          using System.Runtime.InteropServices;
+          public static class DesktopInput {
+              [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint x, uint y, uint data, System.UIntPtr extra);
+          }
+          '@
+          $exe = (Resolve-Path 'original/windows/out/Cat Cursor.exe').Path
+          $form = New-Object System.Windows.Forms.Form
+          $form.Show()
+          $form.Activate()
+          [DesktopInput]::mouse_event(1,2,1,0,[UIntPtr]::Zero)
+          $old = Start-Process $exe -ArgumentList '--background' -PassThru
+          try {
+            for ($i=0; $i -lt 1200; $i++) {
+              [System.Windows.Forms.Application]::DoEvents()
+              Start-Sleep -Milliseconds 100
+              if ($i % 20 -ne 0 -or !$old.HasExited) { continue }
+              $running = @(Get-Process 'Cat Cursor' -ErrorAction SilentlyContinue | Where-Object Path -eq $exe)
+              if ($running.Count -eq 2 -and !(Get-ChildItem -Force 'original/windows/out/.CatCursor-*')) { break }
+            }
+            if (!$old.HasExited) { throw 'Automatic restart did not begin' }
+            $version = [Reflection.AssemblyName]::GetAssemblyName($exe).Version
+            if ($running.Count -ne 2 -or $version -ne [version]'1.6.9.0' -or (Get-FileHash $exe).Hash -ne 'b074db02eb3d3a99ed10e5f3b6fe7a6a2565eebb38a08a13aaad1c7d46fd4396') { throw 'Automatic install failed' }
+            "PASS elevated ${{ matrix.client }} restarted into $version after about $([int]($i/10)) seconds"
+          } finally {
+            $form.Close()
+            Get-Process 'Cat Cursor' -ErrorAction SilentlyContinue | Where-Object Path -eq $exe | Stop-Process -Force
+            Get-ChildItem "$env:APPDATA\Cat Cursor" -Filter '*error*.txt' -ErrorAction SilentlyContinue | Get-Content
+          }
