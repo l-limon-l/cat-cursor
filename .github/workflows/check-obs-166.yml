@@ -1,0 +1,47 @@
+name: Verify Cat Cursor in a transparent Chromium Browser source
+on:
+  push:
+    branches: [release-assets]
+    paths: ['.github/workflows/check-obs-166.yml', 'checks/ObsPreview.js']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: e432bf4706d7c880ff92a1a6ec681c5877029695
+          path: src
+          persist-credentials: false
+      - shell: pwsh
+        run: |
+          dotnet build src/windows -c Release -o out -v q
+          if ($LASTEXITCODE) { exit 1 }
+          npm install --ignore-scripts --no-audit --no-fund playwright-core@1.56.1
+          if ($LASTEXITCODE) { exit 1 }
+      - shell: pwsh
+        run: |
+          $env:CATCURSOR_DIR = "$pwd\settings"
+          New-Item -ItemType Directory $env:CATCURSOR_DIR | Out-Null
+          $id = [guid]::NewGuid().ToString("N")
+          $env:PREVIEW = "http://127.0.0.1:37919/$id/"
+          @{obsEnabled=$true;obsKey=$id;hideInCaptures=$true;selected='siamese';size=95;sounds=$false;autoUpdates=$false} | ConvertTo-Json | Set-Content "$env:CATCURSOR_DIR\settings.json"
+          $p = Start-Process 'out/Cat Cursor.exe' -ArgumentList --background -PassThru
+          try {
+            Start-Sleep 8
+            node checks/ObsPreview.js
+            if ($LASTEXITCODE) { throw 'Browser preview failed' }
+          } finally {
+            if (Test-Path settings/errors.txt) { Get-Content settings/errors.txt }
+            if (!$p.HasExited) { $p.Kill() }
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: obs-preview
+          path: screens/*.png
