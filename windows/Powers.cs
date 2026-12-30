@@ -18,7 +18,7 @@ sealed class Powers
     readonly List<Bit> bits = new List<Bit>(Limit);
     readonly Random random = new Random(123);
     Power power;
-    float k, x, y, carry, zig;
+    float k, x, y, carry, zig, upper, lower;
     Color main, second;
     bool anchored, pressed;
     public int Count => bits.Count;
@@ -26,7 +26,7 @@ sealed class Powers
 
     public void Clear()
     {
-        bits.Clear(); carry = zig = 0; anchored = pressed = false;
+        bits.Clear(); carry = zig = upper = lower = 0; anchored = pressed = false;
     }
 
     void Add(Kind kind, float px, float py, float dx, float dy, float r, float life, Color color)
@@ -42,7 +42,7 @@ sealed class Powers
         switch (power)
         {
             case Power.fire:
-                Add(Kind.flame, px, py, vx, vy - R(40, 95), u < .2f ? R(1, 3) : R(5, 11), R(.28f, .56f), u < .32f ? second : main);
+                Add(Kind.flame, px, py, vx, vy - R(55, 115), u < .18f ? R(1, 3) : R(5, 10), R(.4f, .72f), u < .32f ? second : main);
                 break;
             case Power.ice:
                 if (!burst && u < .28f) Add(Kind.smoke, px, y, 0, -5, 5, .66f, Color.AliceBlue);
@@ -53,7 +53,7 @@ sealed class Powers
                 else Add(Kind.rock, px, burst ? py : y - 3 * k, vx * 1.5f, -R(70, 155) - Math.Abs(vy), R(3, 7), .76f, u < .74f ? main : second);
                 break;
             case Power.shadow:
-                Add(Kind.smoke, px, py, vx, vy - R(10, 54), R(6, 14), R(.42f, .82f), u < .45f ? main : second);
+                Add(Kind.smoke, px, py, vx, vy - R(10, 54), R(4, 10), R(.42f, .82f), u < .45f ? main : second);
                 break;
             case Power.stars:
                 Add(Kind.star, px, py, vx, vy, R(5, 12), R(.52f, .95f), u < .6f ? main : second);
@@ -113,13 +113,13 @@ sealed class Powers
         anchored = true;
         bool tap = hit.HasValue && !pressed;
         pressed = hit.HasValue;
-        if (!fast && !tap) { carry = zig = 0; return; }
+        if (!fast && !tap) { carry = zig = upper = lower = 0; return; }
         main = Style.Rgb(style.accent); second = Style.Rgb(style.accessoryColor);
 
         // Fixed spacing along the actual path keeps density independent of frame rate.
         if (fast && dist > 0)
         {
-            float spacing = k * (power == Power.lightning ? 14 : power == Power.fire ? 4 : power == Power.shadow ? 6 : 9);
+            float spacing = k * (power == Power.lightning ? 14 : power == Power.fire ? 3.2f : power == Power.shadow ? 4.5f : 7);
             spacing = Math.Max(spacing, dist / 16);
             float at = -carry;
             while (at + spacing <= dist)
@@ -127,11 +127,20 @@ sealed class Powers
                 float px = ox + dx * (at + spacing) / dist, py = oy + dy * (at + spacing) / dist;
                 if (power == Power.lightning)
                 {
-                    float ax = ox + dx * at / dist, ay = oy + dy * at / dist - 30 * k, kink = R(-12, 12) * k;
+                    float ax = ox + dx * at / dist, ay = oy + dy * at / dist - 30 * k;
                     py -= 30 * k;
-                    Add(Kind.bolt, ax, ay + zig, (px - ax)/k, (py + kink - ay - zig)/k, 1.5f, .37f, main);
-                    if (R(0, 1) < .23f) Add(Kind.bolt, px, py + kink, R(-16, 16), R(-22, 22), .85f, .21f, second);
-                    zig = kink;
+                    // Offset each strand across the path so vertical runs spark too.
+                    void Strand(ref float previous, float nextOffset, float radius, float life, Color tint)
+                    {
+                        float nx = -dy / dist, ny = dx / dist, difference = nextOffset - previous;
+                        Add(Kind.bolt, ax + nx*previous*k, ay + ny*previous*k,
+                            (px - ax)/k + nx*difference, (py - ay)/k + ny*difference, radius, life, tint);
+                        previous = nextOffset;
+                    }
+                    Strand(ref upper, R(-22, -2), .95f, .39f, main);
+                    Strand(ref lower, R(2, 22), 1, .36f, second);
+                    Strand(ref zig, R(-10, 10), 1.5f, .42f, main);
+                    if (R(0, 1) < .23f) Add(Kind.bolt, px, py, R(-16, 16), R(-22, 22), .85f, .21f, second);
                 }
                 else Emit(px + R(-6, 6) * k, py - R(8, 45) * k, R(-18, 18), R(-15, 15), false);
                 at += spacing;
@@ -160,7 +169,15 @@ sealed class Powers
         g.SmoothingMode = SmoothingMode.AntiAlias;
         using (var pen = new Pen(Color.White) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
         using (var brush = new SolidBrush(Color.White))
+        using (var flame = power == Power.fire ? new GraphicsPath() : null)
         {
+            if (flame != null)
+            {
+                flame.AddBezier(0,-1.6f, .35f,-1.1f, 1,-.48f, 1,0);
+                flame.AddArc(-1,-1,2,2,0,180);
+                flame.AddBezier(-1,0, -1,-.48f, -.35f,-1.1f, 0,-1.6f);
+                flame.CloseFigure();
+            }
             foreach (var b in bits)
             {
                 float t = b.age / b.life, fade = 1 - t*t, r = b.radius * (1 - .6f*t);
@@ -184,13 +201,17 @@ sealed class Powers
                 switch (b.kind)
                 {
                     case Kind.flame:
-                        Disk(1.6f*r, Tint(b.tint, .2f));
-                        Disk(r, Tint(b.tint, .88f));
-                        Disk(.6f*r, Tint(Color.FromArgb(255, 229, 112), .95f), .22f*r);
+                        g.RotateTransform(b.turn * 14);
+                        g.ScaleTransform(r, r);
+                        Disk(1.5f, Tint(b.tint, .09f));
+                        brush.Color = Tint(b.tint, .98f);
+                        g.FillPath(brush, flame);
+                        Disk(.62f, Tint(Color.FromArgb(255, 184, 67), .92f), .13f);
+                        Disk(.35f, Tint(Color.FromArgb(255, 248, 175), .96f), .17f);
                         break;
                     case Kind.star:
                         g.RotateTransform(b.turn * (20 + t*50));
-                        Disk(1.1f*r, Tint(b.tint, .18f));
+                        Disk(1.1f*r, Tint(b.tint, .07f));
                         brush.Color = Tint(b.tint, 1);
                         float p = r * .28f;
                         g.FillPolygon(brush, new[] { new PointF(0,-r), new PointF(p,-p), new PointF(.8f*r,0), new PointF(p,p),

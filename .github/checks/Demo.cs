@@ -16,7 +16,7 @@ static class Demo
         Directory.CreateDirectory("heroes");
         Directory.CreateDirectory("movement");
         var skins = Style.Builtins.Where(s => s.hero != Power.none).ToArray();
-        var runners = skins.Select(_ => new Animator { heading = -.52f, gait = 2.5f }).ToArray();
+        var runners = skins.Select(_ => new Animator { heading = -.77f, gait = 2.5f }).ToArray();
         var powers = skins.Select(_ => new Powers()).ToArray();
         const int w = 384, h = 234;
         const float k = 1.2f;
@@ -32,7 +32,7 @@ static class Demo
                 {
                     var s = skins[i]; var a = runners[i]; var p = powers[i];
                     a.play(Act.run); a.step((float)Dt);
-                    p.Step(Dt, s, a.act, new P2(273,151), k, drift:new P2(-372,-34));
+                    p.Step(Dt, s, a.act, new P2(273,151), k, drift:new P2(s.hero == Power.lightning ? -560 : -372,-34));
                     if (n < 0) continue;
                     var state = g.Save();
                     g.TranslateTransform(i%3*w, i/3*h);

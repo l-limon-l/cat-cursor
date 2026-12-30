@@ -204,7 +204,12 @@ sealed class Studio : Window
         var feet = new P2(Rig.OriginX*z, h - Rig.OriginY*z);
         var pad = Rig.Pad(anim.pose, anim.heading);
         bool tap = (act == Act.leftPaw || act == Act.rightPaw || act == Act.bothPaws) && anim.t >= .15 && anim.t < .32;
-        var drift = act == Act.run || act == Act.drag ? new P2(-300*z*M.cos(anim.heading), 130*z*M.sin(anim.heading)) : default;
+        // Run in place with the trail scrolling behind the cape. Bolts live
+        // for only a third of a second, so move them clear of the silhouette.
+        bool running = act == Act.run || act == Act.drag;
+        double driftSpeed = style.hero == Power.lightning ? 580 : 360;
+        var drift = running ? new P2(-driftSpeed*z*M.cos(anim.heading), 80*z*M.sin(anim.heading)) : default;
+        if (running) feet.x -= 22*z*M.cos(anim.heading);
         preview.Step(dt, style, act, feet, z, tap ? new P2(feet.x + pad.x*z, feet.y - pad.y*z) : (P2?)null, drift);
         if (preview.Count > 0)
         {
