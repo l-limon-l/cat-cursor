@@ -1,0 +1,53 @@
+name: Upload Cat Cursor 1.6.8 for Windows
+on:
+  push:
+    branches: [release-assets]
+    paths: ['v1.6.8/**', '.github/workflows/package-v1.6.8.yml']
+permissions:
+  contents: read
+jobs:
+  check:
+    if: github.repository == 'l-limon-l/cat-cursor'
+    runs-on: windows-2022
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify the portable build and run its packaged tests
+        shell: pwsh
+        run: |
+          $zip = 'v1.6.8/Cat-Cursor-Windows.zip'
+          if ((Get-FileHash $zip).Hash -ne '67e547750e08a5d78a251e77b2d6f3cf68a9a733fd21616c82e1bc81063f2cf8') { throw 'Archive mismatch' }
+          Expand-Archive $zip -DestinationPath app
+          $exe = (Resolve-Path 'app/Cat Cursor.exe').Path
+          $identity = [Reflection.AssemblyName]::GetAssemblyName($exe)
+          if ($identity.Name -ne 'Cat Cursor' -or $identity.Version -ne [version]'1.6.8.0') { throw 'Wrong update identity' }
+          $env:CATCURSOR_DIR = "$pwd\settings"
+          $log = "$pwd\logic.txt"
+          $p = Start-Process $exe -ArgumentList '--logictest', "`"$log`"" -PassThru -Wait
+          if ($p.ExitCode -ne 0 -or (Select-String -Path $log -Pattern '^PASS ').Count -lt 344) { throw 'Packaged tests failed' }
+          Get-Content $log
+  upload:
+    needs: check
+    if: github.repository == 'l-limon-l/cat-cursor'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify the release files
+        working-directory: v1.6.8
+        run: |
+          sha256sum --check SHA256SUMS
+          unzip -t Cat-Cursor-Windows.zip
+          unzip -t Cat-Cursor-Sounds.zip
+      - name: Attach the verified files to the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(gh release view v1.6.8 --json isDraft,targetCommitish -q '.isDraft and (.targetCommitish == "28ac8434a97ff2fc25a5bf573d5b01aad1596652")')" = true
+          gh release upload v1.6.8 v1.6.8/Cat-Cursor-Windows.zip v1.6.8/Cat-Cursor-Preview.mp3 v1.6.8/Cat-Cursor-Sounds.zip
