@@ -64,7 +64,7 @@ Only the pet, trails and ball of yarn are drawn. The local link stays the same a
 
 ### Typing
 
-The cat taps its paws when Windows identifies a focused, editable text field. For short edits it stays seated and turns its head. As you keep typing, it walks along the line and sits down when you pause. In a browser chat it stays above the message box as the text wraps. If Windows cannot locate the caret, the cat uses the field's position when available or stays near the pointer. The app checks focus, editability and screen coordinates without reading text or key codes. Turn off **Watch while I type** to keep the cat by the mouse.
+The cat sits above the top-left corner of the active text field and taps its paws as you type. Its head and eyes follow the insertion point, even when the line wraps. If a chat box grows upward, the cat moves up with its border. When there’s no space above a field, the cat looks for a spot below or beside it. If Windows only reports the caret, the cat keeps its first seat until you stop typing. The app checks focus, editability and screen coordinates without reading text or key codes. Turn off **Watch while I type** to keep the cat by the mouse.
 
 It also has a ball of yarn you can throw around the screen (in the same menu).
 

@@ -277,17 +277,21 @@ static class SelfTest
         foreach (int fps in new[] { 30, 60, 144 })
         {
             var f = Fresh();
-            MouseSample Edit(double x, double y, bool caret = true)
+            MouseSample Edit(double x, double y, bool caret = true, double top = 490, bool bounds = true)
             {
                 var m = At(500, 500); m.typed = true;
-                m.WatchBeside(caret ? new P2(x, y) : m.p, new P2(), new P2(1400, 900), f.size, caret);
+                m.WatchBeside(caret ? new P2(x, y) : m.p, new P2(), new P2(1400, 900), f.size, caret,
+                    bounds ? new P2(380,top) : (P2?)null, bounds ? new P2(960,390) : (P2?)null);
                 return m;
             }
-            double dt = 1.0 / fps, x = 400;
+            double dt = 1.0 / fps, x = 390;
             Go(1, f, (t, i) => Edit(x, 460));
-            int entered = 0, runs = 0, key = 0;
-            double turn = 0, next = 0;
-            bool forward = true;
+            var seat = f.pos;
+            var yaw = f.anim.pose.headYaw;
+            float heading = f.anim.heading;
+            double travel = 0, next = 0;
+            int key = 0;
+            bool seated = true, left = false, right = false;
             for (int i = 0; i < fps * 3.5; i++)
             {
                 var m = At(500, 500);
@@ -295,30 +299,29 @@ static class SelfTest
                 {
                     x += key % 2 == 0 ? 13 : 9;
                     next += key % 3 == 0 ? 0.14 : 0.08;
-                    key++; m = Edit(x, 460, key % 9 != 0);
+                    key++; m = Edit(x, 460, key % 9 != 0, bounds: key % 7 != 0);
                 }
-                var prev = f.anim.act; var heading = f.anim.heading; var prevX = f.pos.x;
                 f.step(dt, m);
-                turn += Math.Abs(M.wrapAngle(f.anim.heading - heading));
-                if (prev == Act.typing && f.anim.act != Act.typing) entered++;
-                if (prev != Act.run && f.anim.act == Act.run) runs++;
-                forward &= f.pos.x + 0.01 >= prevX && f.Watching;
+                travel = Math.Max(travel, M.hypot(f.pos.x - seat.x, f.pos.y - seat.y));
+                seated &= f.Watching && f.anim.act == Act.typing && M.abs(M.wrapAngle(f.anim.heading - heading)) < 0.01;
+                left |= f.anim.pose.fl.z - f.anim.pose.fr.z > 5;
+                right |= f.anim.pose.fr.z - f.anim.pose.fl.z > 5;
             }
-            Check($"one steady walk along a chat line at {fps} fps", forward && entered == 1 && runs == 0 && turn < 1.8,
-                  $"starts {entered}, runs {runs}, {turn * 180 / Math.PI:0} degrees total");
-            Check($"settles beside the last character at {fps} fps", f.anim.act == Act.typing &&
-                Math.Abs(f.pos.x - Edit(x, 460).watch.Value.x) < 1);
-            var seat = f.pos;
-            var edits = Go(0.7, f, (t, i) => Edit(x - i % 3 * 10, 460));
-            Check($"short corrections stay seated at {fps} fps", edits.SetEquals(new[] { Act.typing }) && Math.Abs(f.pos.x - seat.x) < 1);
-            var wrap = Edit(360, 438);
-            Go(1.1, f, (t, i) => i == 0 ? wrap : At(500, 500));
-            Check($"follows a line wrap at {fps} fps", f.anim.act == Act.typing && f.gap < 1);
-            Go(1, f, (t, i) => Edit(76, 412));
-            seat = f.pos;
-            var edge = Go(1, f, (t, i) => Edit(i % 12 < 6 ? 84 : 76, 412));
-            Check($"editing at the left margin keeps the same side at {fps} fps",
-                edge.SetEquals(new[] { Act.typing }) && Math.Abs(f.pos.x - seat.x) < 1);
+            Check($"stays above the left corner during long edits at {fps} fps",
+                seated && travel < 0.15 && seat.x >= 380 && seat.x < 420 && seat.y >= 510, $"travel {travel:0.000}");
+            Check($"looks right and alternates paws at {fps} fps", f.anim.pose.headYaw - yaw > 0.55 && left && right);
+            float pitch = f.anim.pose.headPitch;
+            var wrap = Edit(390, 405);
+            Go(0.8, f, (t, i) => i == 0 ? wrap : At(500, 500));
+            Check($"turns down at a line wrap without walking at {fps} fps", f.anim.act == Act.typing &&
+                f.anim.pose.headPitch < pitch - 0.14 && f.anim.pose.headYaw < yaw + 0.08 &&
+                M.hypot(f.pos.x - seat.x, f.pos.y - seat.y) < 0.15);
+            var box = Go(0.6, f, (t, i) => Edit(530 + i, 430, top: 515));
+            Check($"rides a taller chat box at {fps} fps", box.SetEquals(new[] { Act.typing }) &&
+                Math.Abs(f.pos.y - seat.y - 25) < 0.15 && Math.Abs(f.pos.x - seat.x) < 0.15);
+            var missing = Go(0.7, f, (t, i) => Edit(1200, 250, false, bounds: false));
+            Check($"lost bounds never substitute the mouse at {fps} fps", missing.SetEquals(new[] { Act.typing }) &&
+                Math.Abs(f.pos.y - seat.y - 25) < 0.15 && Math.Abs(f.pos.x - seat.x) < 0.15);
             bool steady = true;
             for (int i = 0; i < fps; i++)
             {
@@ -765,7 +768,7 @@ static class SelfTest
         Check("accelerates over consecutive frames", first > 0 && first < 1 && f.pos.x - start.x > 2 * first);
         f = Fresh(); var key = At(500, 500); key.typed = true;
         key.WatchBeside(new P2(10, 990), new P2(0, 0), new P2(1500, 1000), f.size);
-        Check("watches below a top-left caret", !key.faceRight && key.watch.Value.x > 10 && key.watch.Value.y < 900);
+        Check("watches below a top-left caret", key.watch.Value.x > 10 && key.watch.Value.y < 900);
         key.WatchBeside(new P2(900, 500), new P2(0, 0), new P2(1500, 1000), f.size);
         var watch = Go(1, f, (t, i) => { var k = key; k.typed = i % 10 == 0; return k; });
         Check("runs to the text and watches silently", key.faceRight && watch.Contains(Act.run) && f.anim.act == Act.typing && f.cue == null && f.gap < 3);
@@ -953,7 +956,11 @@ static class SelfTest
             System.Windows.Forms.SendKeys.SendWait("abc"); Pump(1200);
             Check("the cat watches a writable field", field.Text == "abc" && Saw(Act.typing));
             Check("typing keeps the marker visible", SystemPointer.Fingerprint() == dot);
-            double seat = o.follower.pos.x;
+            var seat = o.follower.pos;
+            var gaze = o.follower.anim.typingLook;
+            var corner = field.PointToScreen(Point.Empty);
+            Check("sits just above the left corner of the Windows text field",
+                Math.Abs(seat.x*S - corner.X) < 50*S && -seat.y*S < corner.Y - 10*S && -seat.y*S > corner.Y - 68*S);
             lock (seen) typing.Clear();
             for (int i = 0; i < 24; i++) { System.Windows.Forms.SendKeys.SendWait("m"); Pump(100); }
             Pump(950);
@@ -961,9 +968,11 @@ static class SelfTest
             {
                 int starts = 0; var prior = Act.typing;
                 foreach (var act in typing) { if (prior == Act.typing && act != prior) starts++; prior = act; }
-                double travel = o.follower.pos.x - seat;
-                Check("one continuous trip along the Windows text field", field.Text.Length == 27 && starts == 1 &&
-                      prior == Act.typing && travel > 100, $"starts {starts}, {travel:0} px, final pose {prior}");
+                double travel = M.hypot(o.follower.pos.x - seat.x, o.follower.pos.y - seat.y);
+                var look = o.follower.anim.typingLook - gaze;
+                Check("the Windows caret moves the head and leaves the body seated", field.Text.Length == 27 &&
+                      starts == 0 && prior == Act.typing && travel < 1 && look > 0.35,
+                      $"starts {starts}, {travel:0.00} px, look {look:0.00}, final pose {prior}");
             }
         }
         var shapes = new HashSet<long> { dot };

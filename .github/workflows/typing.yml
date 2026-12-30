@@ -81,8 +81,14 @@ jobs:
           }
           $browser = Start-Process 'chrome.exe' -ArgumentList "--user-data-dir=$env:RUNNER_TEMP\chrome-test --no-first-run --no-default-browser-check --start-maximized --app=$url" -PassThru
           try {
-            Start-Sleep -Seconds 8
-            $window = Get-Process chrome | Where-Object MainWindowTitle -like 'Cat test*' | Select-Object -First 1
+            $shell = New-Object -ComObject WScript.Shell
+            for ($attempt = 0; $attempt -lt 40; $attempt++) {
+              Start-Sleep -Milliseconds 500
+              $window = Get-Process chrome | Where-Object MainWindowTitle -like 'Cat test*' | Select-Object -First 1
+              if (!$window) { continue }
+              if ($window.MainWindowHandle -eq [DesktopProbe]::GetForegroundWindow()) { break }
+              [void]$shell.AppActivate($window.Id)
+            }
             if (!$window -or $window.MainWindowHandle -ne [DesktopProbe]::GetForegroundWindow()) { throw 'Browser fixture did not receive focus' }
             # Headless Windows can keep the pointer hidden until a mouse event arrives.
             [DesktopProbe]::mouse_event(1, 2, 1, 0, [UIntPtr]::Zero)
@@ -112,7 +118,7 @@ jobs:
               Start-Sleep -Seconds 2
             }
             # Keep the mouse well away from the iframe so a mouse fallback
-            # cannot pass a test for following the insertion point.
+            # cannot pass a test for sitting above the editor.
             [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point(210, 420)
             Start-Sleep -Milliseconds 900
             [System.Windows.Forms.SendKeys]::SendWait('{TAB}')
@@ -126,7 +132,7 @@ jobs:
               if (![DesktopProbe]::GetWindowRect($layer, [ref]$r)) { throw 'Missing cat layer' }
               $x = [int](($r.left+$r.right)/2)
               $y = [int]($r.bottom-($r.bottom-$r.top)*58/220)
-              if ($i -gt 8) { $xs += $x; $ys += $y }
+              if ($i -gt 15) { $xs += $x; $ys += $y }
             }
             Start-Sleep -Milliseconds 800
             $window.Refresh()
@@ -137,9 +143,9 @@ jobs:
             $horizontal = $xs | Measure-Object -Minimum -Maximum
             $vertical = $ys | Measure-Object -Minimum -Maximum
             "Live chat $($edit.Current.ControlType.ProgrammaticName), bounds $box, 54 characters, cat x $($horizontal.Minimum)..$($horizontal.Maximum), y $($vertical.Minimum)..$($vertical.Maximum)"
-            if ($horizontal.Minimum -lt $box.Left-80 -or $horizontal.Maximum -gt $box.Right -or
-                $vertical.Maximum -gt $box.Bottom -or $vertical.Minimum -lt $box.Top-80) { throw 'Cat left the live chat during input' }
-            if ($horizontal.Maximum-$horizontal.Minimum -lt 85) { throw 'Cat did not walk along the chat line' }
+            if ($horizontal.Minimum -lt $box.Left-2 -or $horizontal.Maximum -gt $box.Left+55 -or
+                $vertical.Maximum -gt $box.Bottom -or $vertical.Minimum -lt $box.Top-80) { throw 'Cat left the corner of the live chat' }
+            if ($horizontal.Maximum-$horizontal.Minimum -gt 2) { throw 'Cat followed the caret instead of staying seated' }
             if (![DesktopProbe]::GetWindowRect($layer, [ref]$r)) { throw 'Missing cat layer' }
             $y = $r.bottom-($r.bottom-$r.top)*58/220
             if ($y -gt $box.Top-10 -or $y -lt $box.Top-60) { throw "Cat did not settle above the wrapped lines, y=$y" }

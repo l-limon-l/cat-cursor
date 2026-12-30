@@ -125,7 +125,7 @@ sealed class Animator
     float rollPhase => frac(t / rollDuration);
     public float rollAngle => rollDirection * 2 * PI * smooth((rollPhase - 0.14f) / 0.72f);
     public float rollLift => 13 * sin(PI * clamp01((rollPhase - 0.1f) / 0.78f));
-    public float typingLook;        // caret movement along the line, from -1 to 1
+    public float typingLook, typingTilt; // horizontal and vertical gaze, from -1 to 1
     float keyAge = 1, keySide = 1;
     public void KeyBeat() { if (keyAge > 0.11f) { keyAge = 0; keySide *= -1; } }
     public float typingBeat => sin(PI * clamp01(keyAge / 0.25f));
@@ -257,11 +257,14 @@ sealed class Animator
             p.fl = new V3(32, 5, 7); p.fr = new V3(32, -5, 7);
         break; case Act.typing:
             sit(ref p);
-            float beat = typingBeat, scan = sin(t * 3.2f);
-            p.head.x += 5 + beat * 2; p.head.z -= 6 + beat * 3;
-            p.headPitch = -0.12f; p.headYaw = typingLook * 0.44f + scan * 0.08f; p.headRoll = 0.11f * scan + 0.08f * keySide * beat;
+            float beat = typingBeat;
+            p.head.x += 5 + beat; p.head.z -= 4 + beat * 1.5f;
+            p.headYaw = clamp(wrapAngle(-PI / 2 - heading) + typingLook * 1.05f, -1.1f, 1.1f);
+            p.headPitch = 0.22f + 0.78f * typingTilt;
+            p.headRoll = -0.09f * typingLook + 0.055f * keySide * beat;
             p.earBack = beat * 0.24f; p.tailSide *= viewSide; p.tailSideCurl *= viewSide;
-            var tap = new V3(10, 0, 12) * beat;
+            p.fl += new V3(6, 2, 0); p.fr += new V3(6, -2, 0);
+            var tap = new V3(7, 0, 13) * beat;
             if (keySide > 0) p.fl += tap; else p.fr += tap;
         break; case Act.roll:
             p.hip = new V3(-6, 0, 21); p.chest = new V3(6, 0, 23); p.head = new V3(9, 0, 27); p.hipR = 18.5f; p.chestR = 18;

@@ -135,9 +135,12 @@ float4 shade(float2 at) {
             if (mode == 0) {
                 float2 g = float2(e.x, e.y / lerp(.4, 1.0, open)); float r = length(g);
                 col = lerp(col, u.eye.rgb, cover(r - 1, fw));
-                col = lerp(col, u.pupil.rgb, cover(r - u.p3.y, fw));
-                float gl = u.p3.y > .8 ? .24 : .15;                              // a glint, on the same side in both eyes
-                col = lerp(col, ((float3)(1)), cover(length(g - float2(-.24, .30)) - gl, fw));
+                // In a text field the eyes lead the head towards the caret.
+                // The eye coordinates are mirrored on the other cheek.
+                float2 gaze = float2(u.headL.w * sign(l), u.headU.w) * min(.22, max(0, 1 - u.p3.y));
+                col = lerp(col, u.pupil.rgb, cover(length(g - gaze) - u.p3.y, fw));
+                float gl = u.p3.y > .8 ? .24 : .15;
+                col = lerp(col, ((float3)(1)), cover(length(g - gaze - float2(-.24, .30)) - gl, fw));
             } else if (mode == 3) {
                 float r = length(e), a = atan2(e.y, e.x) / 6.28318 * (l > 0 ? 1 : -1);
                 float sp = abs(frac(r * 2.1 - a - u.view.w * 1.5) - .5) * 2;

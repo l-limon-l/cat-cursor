@@ -486,16 +486,22 @@ sealed class Overlay
                         textFocus.Cancel();
                         if (deaf || locked || !model.set.watchTyping) follower.StopWatching();
                     }
-                    else if (textFocus.Poll(window, m.typed, now, out var caret, out bool hasCaret) is bool editing)
+                    else if (textFocus.Poll(window, m.typed, now, out var caret, out var field) is bool editing)
                     {
                         textCursor = editing;
                         if (!editing || !model.set.watchTyping) follower.StopWatching();
                         else
                         {
                             m.typed = true;
-                            var anchor = caret ?? at;
-                            if (FullScreen.Display(anchor) is Native.RECT bounds)
-                                m.WatchBeside(new P2(anchor.x / S, -anchor.y / S), new P2(bounds.l / S, -bounds.b / S), new P2(bounds.r / S, -bounds.t / S), k, hasCaret);
+                            var cornerPoint = field is Native.RECT r ? new Native.POINT { x = r.l, y = r.t } : caret ?? at;
+                            var anchor = caret ?? cornerPoint;
+                            if (FullScreen.Display(cornerPoint) is Native.RECT bounds)
+                            {
+                                P2 Point(int x, int y) => new P2(x / S, -y / S);
+                                m.WatchBeside(Point(anchor.x, anchor.y), Point(bounds.l, bounds.b), Point(bounds.r, bounds.t),
+                                    k, caret.HasValue, field.HasValue ? Point(field.Value.l, field.Value.t) : (P2?)null,
+                                    field.HasValue ? Point(field.Value.r, field.Value.b) : (P2?)null);
+                            }
                         }
                     }
                 }

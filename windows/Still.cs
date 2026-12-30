@@ -10,7 +10,16 @@ static class Still
 {
     public static readonly RectangleF Whole = new RectangleF(0, 0, 240, 220);
 
-    public static RigFrame Frame(Animator a, Style s) => Rig.Build(a.pose, s, a.heading + a.spin, a.eyes, a.act == Act.loading ? M.frac(a.time * 1.1f) : -1, a.time, wind: a.wind);
+    public static RigFrame Frame(Animator a, Style s)
+    {
+        var frame = Rig.Build(a.pose, s, a.heading + a.spin, a.eyes, a.act == Act.loading ? M.frac(a.time * 1.1f) : -1, a.time, wind: a.wind);
+        if (a.act == Act.typing)
+        {
+            frame.u.headL.w = a.typingLook;
+            frame.u.headU.w = a.typingTilt;
+        }
+        return frame;
+    }
 
     /// Draws the character as it is right now. (ox, oy) is the canvas point at the bottom left corner of the picture.
     public static void Live(Surface to, Animator a, Style s, float scale, float ox = 0, float oy = 0, bool bones = false, RigFrame frame = null)
@@ -186,7 +195,7 @@ static class Sticker
             case Act.groom: rot = a.pose.headRoll; sy = 1 - a.pose.mouth * 0.12; break;
             case Act.knead: rot = a.pose.headRoll; sy = 1 - Math.Abs(rot); break;
             case Act.pounce: y = a.pose.lift; rot = a.pose.hip.y * 0.025; sy = 0.8 + a.pose.chest.z / 170; break;
-            case Act.typing: rot = Math.Sin(t * 3.2) * 0.11; sy = 1 - a.typingBeat * 0.1; sx = 2 - sy; break;
+            case Act.typing: rot = -a.typingLook * 0.12; sy = 1 - a.typingBeat * 0.1; sx = 2 - sy; break;
             case Act.sleep: { double k = Math.Min(1, t * 2); sy = 1 - 0.28 * k + Math.Sin(T * 1.6) * 0.03; sx = 1 + 0.14 * k; break; }
             case Act.meow: sy = 1 + Math.Sin(Math.Min(1, t) * Math.PI) * 0.14; sx = 2 - sy; break;
             case Act.stretch: case Act.wake: sx = 1 + Math.Sin(Math.Min(1, t) * Math.PI) * 0.22; sy = 2 - sx; break;

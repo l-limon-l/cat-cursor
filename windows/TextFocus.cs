@@ -10,7 +10,8 @@ sealed class TextFocus
     struct Result
     {
         public bool? editable;
-        public Native.POINT? caret, field;
+        public Native.POINT? caret;
+        public Native.RECT? field;
     }
 
     Task<Result> probe;
@@ -58,8 +59,8 @@ sealed class TextFocus
             // only, never the rectangles of a selection spanning a document.
             var box = el.Current.BoundingRectangle;
             bool bounded = !box.IsEmpty && box.Width > 0 && box.Height > 0;
-            if (bounded && type != ControlType.Document)
-                result.field = new Native.POINT { x = (int)box.Left, y = (int)box.Top };
+            if (bounded)
+                result.field = new Native.RECT { l = (int)box.Left, t = (int)box.Top, r = (int)box.Right, b = (int)box.Bottom };
             if (range != null && range.CompareEndpoints(TextPatternRangeEndpoint.Start, range, TextPatternRangeEndpoint.End) == 0)
             {
                 var rects = range.GetBoundingRectangles();
@@ -68,9 +69,7 @@ sealed class TextFocus
                     var r = rects[0];
                     if (!bounded || box.IntersectsWith(r))
                     {
-                        // Stay above a short, growing chat box as the line wraps.
-                        double y = bounded && box.Height <= 6 * r.Height ? box.Top : r.Top;
-                        result.caret = new Native.POINT { x = (int)r.Left, y = (int)y };
+                        result.caret = new Native.POINT { x = (int)r.Left, y = (int)(r.Top + r.Height / 2) };
                     }
                 }
             }
@@ -82,9 +81,9 @@ sealed class TextFocus
     public void Cancel() { discard = true; next = double.PositiveInfinity; }
 
     // null means no result yet. The caller only starts a reaction on a confirmed edit.
-    public bool? Poll(IntPtr window, bool input, double now, out Native.POINT? anchor, out bool hasCaret)
+    public bool? Poll(IntPtr window, bool input, double now, out Native.POINT? anchor, out Native.RECT? field)
     {
-        anchor = null; hasCaret = false;
+        anchor = null; field = null;
         if (!input && (probe == null ? now < next : !probe.IsCompleted)) return null;
         var gt = new Native.GUITHREAD { size = Marshal.SizeOf(typeof(Native.GUITHREAD)) };
         if (!Native.GetGUIThreadInfo(0, ref gt) || gt.focus == IntPtr.Zero)
@@ -100,7 +99,7 @@ sealed class TextFocus
         }
         if (gt.caret != IntPtr.Zero && gt.rc.b > gt.rc.t)
         {
-            var p = new Native.POINT { x = gt.rc.l, y = gt.rc.t };
+            var p = new Native.POINT { x = gt.rc.l, y = (gt.rc.t + gt.rc.b) / 2 };
             if (Native.ClientToScreen(gt.caret, ref p) && Native.MonitorFromPoint(p, 0) != IntPtr.Zero) anchor = p;
         }
         // Coalesce input during a slow probe, but always sample the last edit.
@@ -119,9 +118,7 @@ sealed class TextFocus
                     next = now + 0.06;
                     retry = false;
                 }
-                hasCaret = anchor.HasValue;
-                if (!hasCaret && result.field is Native.POINT field && Native.MonitorFromPoint(field, 0) != IntPtr.Zero)
-                    anchor = field;
+                field = result.field;
             }
         }
         if (probe != null || now < next) return editing;
@@ -134,7 +131,7 @@ sealed class TextFocus
         if (cls == "Edit" || cls.StartsWith("RichEdit", StringComparison.OrdinalIgnoreCase) ||
             cls.StartsWith("WindowsForms10.EDIT.", StringComparison.OrdinalIgnoreCase))
         {
-            hasCaret = anchor.HasValue;
+            if (Native.GetWindowRect(gt.focus, out var rect) && rect.l < rect.r && rect.t < rect.b) field = rect;
             return (Native.GetWindowLong(gt.focus, -16) & 0x800) == 0;    // ES_READONLY
         }
 

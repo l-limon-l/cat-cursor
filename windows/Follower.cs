@@ -16,22 +16,33 @@ struct MouseSample
     public double scroll;
     public float? volume;                               // set when the volume just changed
     public bool busy, small, typed;
-    public P2? watch;     // safe place to sit beside the caret, in screen points
-    public double otherWatchX;
-    public bool faceRight, hasCaret;
+    public P2? watch, caret; // the seat and the gaze target are independent
+    public bool hasField, faceRight;
     public int edgeFacing; // 1 leaves room on the left of the pointer, -1 on the right
 
-    public void WatchBeside(P2 anchor, P2 lower, P2 upper, double k, bool caret = true)
+    // All positions are in desktop points, with y increasing upwards.
+    public void WatchBeside(P2 anchor, P2 lower, P2 upper, double k, bool hasCaret = true,
+                            P2? topLeft = null, P2? bottomRight = null)
     {
-        hasCaret = caret;
-        faceRight = anchor.x - lower.x > 110 * k;
-        double offset = (faceRight ? -55 : 55) * k;
-        double Seat(double x) => Math.Max(lower.x + 55 * k, Math.Min(upper.x - 55 * k, x));
-        otherWatchX = Seat(anchor.x - offset);
-        // A mouse fallback can be below the baseline, unlike the top of a real caret.
-        double above = 32 * k + (caret ? 8 : 38);
-        double y = upper.y - anchor.y > 88 * k + above ? anchor.y + above : anchor.y - 96 * k - 24;
-        watch = new P2(Seat(anchor.x + offset), Math.Max(lower.y + 32 * k, Math.Min(upper.y - 85 * k, y)));
+        caret = hasCaret ? anchor : (P2?)null;
+        hasField = topLeft.HasValue && bottomRight.HasValue;
+        var start = topLeft ?? anchor;
+        var end = bottomRight ?? anchor;
+        double x = start.x + 32 * k;
+        double y = start.y + 24 * k + (hasField ? 14 : 36);
+        faceRight = true;
+        if (y + 110 * k > upper.y)
+        {
+            // No room above a search bar. Prefer an outside edge, and
+            // keep the seat clear of the text if the field fills the screen.
+            y = start.y - 108 * k;
+            if (end.y - lower.y > 150 * k + 20) y = end.y - 114 * k - 16;
+            else if (start.x - lower.x > 154 * k) x = start.x - 75 * k;
+            else if (upper.x - end.x > 154 * k) { x = end.x + 75 * k; faceRight = false; }
+            else { x = end.x - 40 * k; faceRight = false; }
+        }
+        watch = new P2(Math.Max(lower.x + 70*k, Math.Min(upper.x - 70*k, x)),
+                       Math.Max(lower.y + 32*k, Math.Min(upper.y - 110*k, y)));
     }
 }
 
@@ -68,9 +79,8 @@ sealed class Follower
     public const double WatchTime = 1.65;
     public bool Watching { get; private set; }
     public void StopWatching() { watchUntil = 0; Watching = false; }
-    bool watchingCaret, watchRight;
+    bool watchRight;
     P2 watchSpot, watchPointer;
-    int lineDirection;
 
     // Measure from the original point so slow mouse travel still cancels typing.
     public bool NearWatchPointer(P2 p) => Watching && hypot(p.x - watchPointer.x, p.y - watchPointer.y) <= 2;
@@ -78,30 +88,27 @@ sealed class Follower
     void Watch(MouseSample m, P2 focus)
     {
         bool start = clock >= watchUntil;
-        // Some editors intermittently drop the caret while updating the line.
-        // Don't substitute the (possibly distant) mouse between two real samples.
-        if (start) watchPointer = m.p;
-        if (start || m.hasCaret && (!watchingCaret || Math.Abs(focus.y - watchSpot.y) > 10 * size))
+        if (start)
         {
-            watchSpot = focus; watchingCaret = m.hasCaret;
-            watchRight = m.faceRight;
-            lineDirection = 0;
-            anim.typingLook = 0;
+            watchPointer = m.p;
+            anim.typingLook = anim.typingTilt = 0;
         }
-        else if (m.hasCaret)
+        // A missing field rectangle must never send the cat after the caret.
+        // Follow the top border of a growing chat box without taking a step.
+        if (start || m.hasField)
         {
-            // Keep the same side of the line when edits cross the left margin.
-            if (watchRight != m.faceRight) focus.x = m.otherWatchX;
-            double reach = Math.Max(48, 76 * size);
-            double dx = focus.x - watchSpot.x;
-            // Small edits only turn the head. Once walking, extend the same trip
-            // with each new letter and ignore brief corrections in reverse.
-            if (Math.Abs(dx) >= reach || dx * lineDirection > 0)
-            {
-                lineDirection = Math.Sign(dx);
-                watchSpot.x = focus.x;
-            }
-            anim.typingLook = clamp((float)((focus.x - watchSpot.x) / reach), -1, 1);
+            if (!start && anim.act == Act.typing && Math.Abs(focus.x - watchSpot.x) < 2 &&
+                Math.Abs(focus.y - watchSpot.y) < 100 * size)
+                pos = focus;
+            watchSpot = focus;
+            watchRight = m.faceRight;
+        }
+        if (m.caret is P2 point)
+        {
+            double dx = (point.x - watchSpot.x) / size;
+            double dy = (point.y - watchSpot.y) / size - 48;
+            anim.typingLook = (float)(Math.Atan2(dx, 36 + Math.Abs(dy) * 0.35) * 2 / Math.PI);
+            anim.typingTilt = (float)(Math.Atan2(dy, 38 + Math.Abs(dx) * 0.65) * 2 / Math.PI);
         }
         watchUntil = clock + WatchTime;
         anim.KeyBeat();
@@ -222,20 +229,18 @@ sealed class Follower
             ? new P2(m.p.x - px / leash * reachLeash, m.p.y - py / leash * reachLeash) : tail;
         // When chasing, the cat faces its own path, including the camera's foreshortening.
         // Only let the pointer steer directly once it's within a paw's reach.
-        if (!watching || dist < 1.2 * k) lineDirection = 0;
-        bool alongLine = lineDirection != 0;
         bool direct = resting || watching || roam;
         bool follow = !direct && !strike && !dragging;
         // Do not switch between steering by the mouse and by the path every
         // time a sample crosses the same distance threshold.
         pursuing = follow && dist > (pursuing ? 68 : 92) * k;
-        bool chasing = follow ? pursuing : alongLine || dist > (direct ? 9 : 64) * k;
+        bool chasing = follow ? pursuing : dist > (direct ? 9 : 64) * k;
         bool settlingIn = follow && !chasing && idle > 0.16 && act != Act.purr && act != Act.fall;
         if (!settlingIn) settling = 0;
         if (roam) wanted = outing < 2.4 ? (roamDir > 0 ? -0.05f : -PI + 0.05f) : (roamDir > 0 ? -2.35f : -0.8f);
         else if (cornerAct == Act.scoot) wanted = -0.05f;
         else if (chasing) wanted = Rig.GroundHeading(to.x, to.y + (direct ? 0 : 1));
-        else if (watching) wanted = watchRight ? -0.8f : -2.35f;
+        else if (watching) wanted = watchRight ? -1.12f : -PI + 1.12f;
         else if (resting) wanted = Math.Abs(dx) > 0.01 ? (dx > 0 ? -0.1f : -PI + 0.1f) : -2.35f;
         else if (strike)
         {
@@ -319,15 +324,7 @@ sealed class Follower
                 ex = Math.Cos(course) * err; ey = Math.Sin(course) * err;
             }
         }
-        if (alongLine)
-        {
-            // Smooth the discrete jumps of the caret into one walk. Leave room
-            // for a run after a paste or a large jump along the line.
-            double pace = Math.Min(cruise, remaining * 5.5);
-            if (remaining < (act == Act.run ? 72 : 160) * k) pace = Math.Min(pace, 148 * k);
-            speedLimit += (pace - speedLimit) * (1 - Math.Exp(-20 * dt));
-        }
-        else speedLimit = Math.Min(cruise, speedLimit + accel * dt);
+        speedLimit = Math.Min(cruise, speedLimit + accel * dt);
         P2 before = pos;
         if (remaining > 0)
         {
@@ -351,7 +348,7 @@ sealed class Follower
         if (m.scroll != 0) scrollAmount = m.scroll;
         scrollIdle = m.scroll != 0 ? 0 : scrollIdle + dt;
         bool stepping = act == Act.walk || act == Act.run;
-        bool moving = alongLine || unit > (stepping ? 9 : 17) || err > 9 * k ||
+        bool moving = unit > (stepping ? 9 : 17) || err > 9 * k ||
             (follow && (motion || stepping && idle < 0.12) && unit > 1);
         // Select a gait from several samples. Still drive the phase from
         // actual travel so a planted foot doesn't slip on uneven frames.
