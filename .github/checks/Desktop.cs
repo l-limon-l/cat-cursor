@@ -84,6 +84,19 @@ static class DesktopCheck
                 model.set.hideInCaptures = false;
                 form.Activate();
                 MenuClicks(overlay, model, center);
+                var counts = overlay.Clicks;
+                Require(counts != null && counts.left >= 2 && counts.right >= 1 && counts.middle >= 1 &&
+                        counts.left + counts.right + counts.middle == counts.taps,
+                        $"full-screen counters match impacts ({counts?.left}, {counts?.right}, {counts?.middle}, {counts?.taps} taps)");
+                overlay.hearing = () => Hearing.administrator;
+                Pump(500);
+                Require(overlay.Clicks.limited, "warns about restricted input without hiding the cat");
+                menu.Show(new Point(center.X - 170, center.Y - 145)); Pump(350);
+                var report = menu.Items.OfType<ToolStripMenuItem>().Single(x => x.Text == Lang.L("menu.clicks"));
+                report.ShowDropDown(); Pump(400);
+                Require(report.DropDown.Visible && report.DropDownItems.Count == 5, "tray explains different permissions");
+                Shot(Rectangle.Inflate(Rectangle.Union(menu.Bounds, report.DropDown.Bounds), 8, 8), "clicks").Dispose();
+                menu.Close();
             }
             finally { overlay.Stop(); }
         }
@@ -99,14 +112,17 @@ static class DesktopCheck
             var input = new[] { new Native.MOUSEINPUT { flags = flags } };
             Require(Native.SendInput(1, input, Marshal.SizeOf(typeof(Native.MOUSEINPUT))) == 1, "test window mouse event " + flags);
         }
-        void Tap(Act expected, int down, bool relock)
+        void Tap(Act expected, int down, bool relock, bool betweenFrames = false)
         {
             Cursor.Position = goal; Pump(1200);
             var hit = new ManualResetEventSlim();
+            var paused = new ManualResetEventSlim();
+            var resume = new ManualResetEventSlim();
             int cues = 0;
             double error = double.PositiveInfinity;
             overlay.watch = (t, bitmap, cat) =>
             {
+                if (betweenFrames && !paused.IsSet) { paused.Set(); resume.Wait(1500); }
                 if (cat.cue == expected) Interlocked.Increment(ref cues);
                 if (cat.anim.act != expected || !cat.Contact.HasValue || hit.IsSet) return;
                 var paw = Still.Frame(cat.anim, model.Current).paw;
@@ -117,6 +133,7 @@ static class DesktopCheck
             };
             try
             {
+                if (betweenFrames) Require(paused.Wait(1200), "pause the renderer for a full press");
                 Send(down);
                 try
                 {
@@ -125,17 +142,24 @@ static class DesktopCheck
                         Cursor.Hide();
                         Cursor.Clip = new Rectangle(center, new Size(1, 1));
                     }
-                    Pump(90);
+                    Pump(betweenFrames ? 35 : 90);
                 }
                 finally { Send(down << 1); }
+                if (betweenFrames)
+                {
+                    Cursor.Position = center;
+                    Pump(45);
+                    resume.Set();
+                }
                 for (int i = 0; i < 100 && !hit.IsSet; i++) Pump(10);
-                Shot(new Rectangle(goal.X-150, goal.Y-125, 300, 200), relock ? "menu-relock" : "menu-" + expected).Dispose();
+                Shot(new Rectangle(goal.X-150, goal.Y-125, 300, 200), relock ? "menu-relock" : (betweenFrames ? "short-" : "menu-") + expected).Dispose();
                 Pump(450);
                 Require(hit.IsSet && error < 1.5 && Volatile.Read(ref cues) == 1,
-                    $"menu {expected} at the original button, relock {relock}, error {error:0.00}px, cues {cues}");
+                    $"menu {expected} at the original button, relock {relock}, between frames {betweenFrames}, error {error:0.00}px, cues {cues}");
             }
             finally
             {
+                resume.Set();
                 overlay.watch = null;
                 if (relock) { Cursor.Clip = Rectangle.Empty; Cursor.Show(); }
             }
@@ -148,6 +172,9 @@ static class DesktopCheck
         Tap(Act.leftPaw, 2, false);
         Tap(Act.rightPaw, 8, false);
         Tap(Act.bothPaws, 32, false);
+        Tap(Act.leftPaw, 2, false, true);
+        Tap(Act.rightPaw, 8, false, true);
+        Tap(Act.bothPaws, 32, false, true);
     }
     static void PauseTest(Overlay overlay, Model model, Point center)
     {

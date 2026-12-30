@@ -239,16 +239,32 @@ static class SelfTest
             Check($"polled button {mask} fires once per press", button.Read(true, goal) == 1 &&
                 button.Point.x == goal.x && button.Read(true, moved) == 0 && button.Read(false, moved) == 0 &&
                 button.Read(true, moved) == 1 && button.Point.x == moved.x);
-            button.Raw(mask, mask, moved);
+            button.Raw(mask, mask, moved, Environment.TickCount);
             Check($"delayed raw button {mask} does not double click", button.Read(true, moved) == 0);
-            button.Raw(mask << 1, mask, goal);
+            button.Raw(mask << 1, mask, goal, Environment.TickCount);
             button.Read(false, goal);
-            button.Raw(mask | mask << 1, mask, goal);
+            button.Raw(mask | mask << 1, mask, goal, Environment.TickCount);
             Check($"quick raw button {mask} between frames keeps the press point",
                 button.Read(false, moved) == 1 && button.Point.x == goal.x);
-            button.Raw(mask, mask, goal);
+            button.Raw(mask, mask, goal, Environment.TickCount);
             Check($"delayed button state {mask} does not double click",
                 button.Read(false, moved) == 1 && button.Read(true, moved) == 0);
+
+            button = new MouseButton();
+            button.Sample(true, goal, 100);
+            button.Sample(false, moved, 112);
+            Check($"full press between two renders {mask} keeps the down point",
+                button.Read(false, moved) == 1 && button.Point.x == goal.x);
+            button.Raw(mask | mask << 1, mask, goal, 98);
+            Check($"raw copy after release {mask} is silent", button.Read(false, moved) == 0);
+            button.Sample(true, moved, 170);
+            button.Sample(false, moved, 190);
+            button.Raw(mask | mask << 1, mask, goal, 166);
+            Check($"event point wins over button sample {mask}", button.Read(false, moved) == 1 && button.Point.x == goal.x);
+            button.Sample(true, goal, 220);
+            button.Sample(false, goal, 232);
+            button.Raw(mask | mask << 1, mask, moved, 285);
+            Check($"separate raw and sampled clicks {mask} are preserved", button.Read(false, moved) == 2 && button.Point.x == moved.x);
         }
         foreach (bool locked in new[] { false, true })
         foreach (int close in new[] { 0, 1, 5 })
@@ -314,6 +330,23 @@ static class SelfTest
                 }
             }
             Check($"both quick menu presses land in order at {fps} fps", first && second);
+
+            // The first click is still a run away when a second button is pressed.
+            f = Fresh();
+            first = second = false;
+            for (int i = 0; i < fps * 2; i++)
+            {
+                var m = At(i < fps / 10 ? 850 : 705, 515);
+                if (i == 0) m.leftClicks = 1;
+                if (i == fps / 10) m.rightClicks = 1;
+                f.step(1.0 / fps, m);
+                if (f.Contact is P2 p)
+                {
+                    first |= f.anim.act == Act.leftPaw && p.x == 850;
+                    second |= first && f.anim.act == Act.rightPaw && p.x == 705;
+                }
+            }
+            Check($"next menu press waits for the approach at {fps} fps", first && second);
         }
         foreach (var action in new[] { Act.leftPaw, Act.rightPaw, Act.bothPaws })
         foreach (int fps in new[] { 30, 60, 144 })

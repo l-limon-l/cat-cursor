@@ -152,7 +152,7 @@ sealed class Follower
             nextTap = cue = m.leftClicks > 0 ? Act.leftPaw : m.rightClicks > 0 ? Act.rightPaw : Act.bothPaws;
         }
         if (dragging || resting || watching) pendingTap = nextTap = null;
-        if (nextTap.HasValue && (!tapping || anim.t >= 0.18f))
+        if (nextTap.HasValue && !pendingTap.HasValue && (!tapping || anim.t >= 0.18f))
         {
             pendingTap = nextTap; tapSpot = nextSpot; nextTap = null;
         }
@@ -161,7 +161,12 @@ sealed class Follower
         Contact = null;
 
         // Shake: several quick left-right reversals. Speed tells petting from shaking.
-        if (!resting && dx != 0)
+        if (m.Pressed)
+        {
+            // Moving between two menu buttons isn't a request for petting.
+            reversals.Clear(); runX = dirX = 0;
+        }
+        else if (!resting && dx != 0)
         {
             if (dx * dirX < 0)
             {

@@ -137,6 +137,21 @@ sealed class Tray : NativeWindow, IDisposable
         items.Add(ui.Item(Lang.L("menu.sounds"), () => { model.set.sounds = !model.set.sounds; model.SaveSoon(); model.Sound(Act.meow); }, model.set.sounds));
         items.Add(new ToolStripSeparator());
         items.Add(ui.Item(Lang.L("menu.customize"), OpenStudio));
+        if (model.set.enabled && overlay.Clicks is MenuClicks report)
+        {
+            var clicks = ui.Item(Lang.L("menu.clicks"));
+            ui.Format((ToolStripDropDownMenu)clicks.DropDown);
+            void Line(string text) { var item = ui.Item(text); item.Enabled = false; clicks.DropDownItems.Add(item); }
+            Line(Lang.L("clicks.buttons", "left", report.left.ToString(), "right", report.right.ToString(), "middle", report.middle.ToString()));
+            Line(Lang.L("clicks.taps", "count", report.taps.ToString()));
+            if (report.limited)
+            {
+                clicks.DropDownItems.Add(new ToolStripSeparator());
+                Line(Lang.L("clicks.limited"));
+                Line(Lang.L("clicks.restart"));
+            }
+            items.Add(clicks);
+        }
         var updates = ui.Item(Lang.L("menu.updates"));
         ui.Format((ToolStripDropDownMenu)updates.DropDown);
         var version = ui.Item("Cat Cursor " + ReleaseFeed.Current.ToString(3)); version.Enabled = false;

@@ -64,32 +64,39 @@ sealed class TrailLayer : Layer
 /// coordinates. Some apps only expose the button state to a background window.
 sealed class MouseButton
 {
-    int presses;
+    int presses, polledAt;
     bool held, polledFirst, rawFirst;
     public Native.POINT Point { get; private set; }
 
-    public void Raw(int flags, int mask, Native.POINT at)
+    public void Raw(int flags, int mask, Native.POINT at, int time)
     {
         if ((flags & mask) != 0)
         {
-            if (!polledFirst) { presses++; Point = at; }
+            // A short press can already be up when its WM_INPUT is dispatched.
+            // MSG.time and TickCount share the same millisecond clock.
+            bool same = polledFirst && (held || unchecked((uint)(time - polledAt + 40)) <= 80);
+            if (!same) presses++;
+            if (presses != 0) Point = at;  // the event has the more precise position
             polledFirst = false;
-            rawFirst = true;
+            rawFirst = !same && !held;
         }
         if ((flags & (mask << 1)) != 0) polledFirst = rawFirst = false;
     }
 
+    public void Sample(bool down, Native.POINT at, int time)
+    {
+        if (down && !held && !rawFirst)
+        {
+            presses++; Point = at; polledFirst = true; polledAt = time;
+        }
+        if (down) rawFirst = false;
+        held = down;
+    }
+
     public int Read(bool down, Native.POINT at)
     {
-        // Count a rising edge once even if WM_INPUT and GetAsyncKeyState
-        // arrive on opposite sides of a frame boundary.
-        if (down && !held && !rawFirst && presses == 0)
-        {
-            presses++; Point = at; polledFirst = true;
-        }
-        if (!down) polledFirst = false;
-        if (down || presses == 0) rawFirst = false;
-        held = down;
+        Sample(down, at, Environment.TickCount);
+        if (presses == 0) rawFirst = false;
         int count = presses; presses = 0;
         return count;
     }
@@ -99,13 +106,41 @@ sealed class MouseButton
 sealed class Ears : NativeWindow, IDisposable
 {
     readonly MouseButton left = new MouseButton(), right = new MouseButton(), middle = new MouseButton();
+    readonly object buttons = new object();
+    readonly System.Threading.Timer sampler;
+    bool sampling;
     public int events; double scroll;
     public Native.POINT point;
+    public int time;
     readonly byte[] buf = new byte[128];
     public Ears()
     {
         CreateHandle(new CreateParams { Parent = (IntPtr)(-3) });
         Native.RegisterRawInputDevices(new[] { new Native.RAWDEVICE { page = 1, usage = 2, flags = 0x100, target = Handle } }, 1, 8 + IntPtr.Size);
+        sampler = new System.Threading.Timer(SampleButtons);
+    }
+    // A game's menu can finish an entire click while the cat is waiting
+    // for the compositor. Keep the down position until the next drawn frame.
+    public void SampleMenu(bool on)
+    {
+        lock (buttons)
+        {
+            if (sampling == on) return;
+            sampling = on;
+            sampler.Change(on ? 4 : Timeout.Infinite, 4);
+        }
+    }
+    void SampleButtons(object state)
+    {
+        lock (buttons)
+        {
+            if (!sampling) return;
+            bool l = Down(1), r = Down(2), m = Down(4);
+            Native.POINT at = default;
+            if ((l || r || m) && !Native.GetCursorPos(out at)) return;
+            int now = Environment.TickCount;
+            left.Sample(l, at, now); right.Sample(r, at, now); middle.Sample(m, at, now);
+        }
     }
     protected override void WndProc(ref Message m)
     {
@@ -115,7 +150,10 @@ sealed class Ears : NativeWindow, IDisposable
             if (Native.GetRawInputData(m.LParam, 0x10000003, buf, ref n, head) > 0 && BitConverter.ToInt32(buf, 0) == 0)
             {
                 events++; int f = BitConverter.ToUInt16(buf, head + 4); short d = BitConverter.ToInt16(buf, head + 6);
-                left.Raw(f, 1, point); right.Raw(f, 4, point); middle.Raw(f, 0x10, point);
+                if ((f & 0x3F) != 0) lock (buttons)
+                {
+                    left.Raw(f, 1, point, time); right.Raw(f, 4, point, time); middle.Raw(f, 0x10, point, time);
+                }
                 if ((f & 0xC00) != 0) scroll += d / 120.0 * 6;
             }
         }
@@ -123,6 +161,10 @@ sealed class Ears : NativeWindow, IDisposable
     }
     static bool Down(int key) => (Native.GetAsyncKeyState(key) & 0x8000) != 0;
     public MouseSample Read(Native.POINT at, double scale, bool swapped)
+    {
+        lock (buttons) return Consume(at, scale, swapped);
+    }
+    MouseSample Consume(Native.POINT at, double scale, bool swapped)
     {
         var primary = swapped ? right : left;
         var secondary = swapped ? left : right;
@@ -141,7 +183,7 @@ sealed class Ears : NativeWindow, IDisposable
         scroll = 0; events = 0;
         return m;
     }
-    public void Dispose() => DestroyHandle();
+    public void Dispose() { SampleMenu(false); sampler.Dispose(); DestroyHandle(); }
 }
 
 /// Borderless games and video players need not set Windows' exclusive full-screen flag.
@@ -250,6 +292,22 @@ sealed class FullScreen
     }
 }
 
+/// Last foreground full-screen session. Publish only counts to the tray, never
+/// window titles, click locations or a history of events.
+sealed class MenuClicks
+{
+    public readonly int left, right, middle, taps;
+    public readonly bool limited;
+    public MenuClicks(bool limited, MenuClicks previous = null, MouseSample m = default, bool landed = false)
+    {
+        this.limited = limited;
+        left = (previous?.left ?? 0) + m.leftClicks;
+        right = (previous?.right ?? 0) + m.rightClicks;
+        middle = (previous?.middle ?? 0) + m.otherClicks;
+        taps = (previous?.taps ?? 0) + (landed ? 1 : 0);
+    }
+}
+
 /// The cat on the screen. Runs on its own thread, so a busy settings window never makes it stutter.
 sealed class Overlay
 {
@@ -257,6 +315,7 @@ sealed class Overlay
     readonly ConcurrentQueue<Action> todo = new ConcurrentQueue<Action>();
     public Follower follower; public Yarn yarn;
     public volatile bool HasYarn, TrayOpen;
+    public volatile MenuClicks Clicks;
     public IntPtr LayerHandle { get; private set; }
     /// Self-test only: replaces the real mouse, and sees every finished frame.
     public Func<double, MouseSample?> script; public Func<Hearing> hearing = Reach.Now; public Action<double, Surface, Follower> watch; public Action done;
@@ -291,7 +350,8 @@ sealed class Overlay
             float? volume = SystemVolume.Read(), said = null; bool busy = false, menu = false, swapped = false, deaf = false; uint lastInput = 0; string pointer = "";
             DisplayArea area = null;
             var activity = new FullScreen(model.set); var textFocus = new TextFocus();
-            IntPtr foreground = IntPtr.Zero;
+            IntPtr foreground = IntPtr.Zero, menuWindow = IntPtr.Zero;
+            Clicks = null;
             bool desktop = true, fullScreen = false;
             bool away = false, locked = false;
             var clock = System.Diagnostics.Stopwatch.StartNew();
@@ -301,7 +361,7 @@ sealed class Overlay
                 {
                     // MSG.pt belongs to the input event. The pointer can already
                     // be over a different menu item by the time this frame draws.
-                    if (msg.hwnd == ears.Handle && msg.message == 0xFF) ears.point = msg.p;
+                    if (msg.hwnd == ears.Handle && msg.message == 0xFF) { ears.point = msg.p; ears.time = unchecked((int)msg.time); }
                     Native.TranslateMessage(ref msg); Native.DispatchMessage(ref msg);
                 }
                 while (todo.TryDequeue(out var job)) job();
@@ -311,6 +371,7 @@ sealed class Overlay
                 bool inTray = TrayOpen;
                 if (inTray || paused)
                 {
+                    ears.SampleMenu(false);
                     // The menu and its submenus own the pointer. Discard their clicks
                     // and keystrokes, including the click that dismisses the menu.
                     ears.Read(at, S, swapped);
@@ -343,11 +404,14 @@ sealed class Overlay
                     var hears = script == null ? hearing() : Hearing.all; deaf = hears != Hearing.all;
                     away = hears == Hearing.elsewhere;
                     desktop = away || script != null || FullScreen.Desktop(window);
-                    fullScreen = !desktop && model.set.cornerIdle && FullScreen.At(window, at);
+                    fullScreen = !desktop && FullScreen.At(window, at);
                     if (!away) win.Raise();     // the taskbar comes forward whenever it is used
                 }
                 // A game may unlock the pointer and accept a click in the same frame.
                 locked = !desktop && Native.GetClipCursor(out var clip) && clip.r - clip.l <= 1 && clip.b - clip.t <= 1;
+                bool hidden = script == null && !away && known && FullScreen.Hidden(ci);
+                bool visibleMenu = fullScreen && known && !hidden && !locked;
+                ears.SampleMenu(visibleMenu && !deaf);
                 // Something was typed if Windows saw input and the mouse did nothing. No key is ever read.
                 // Windows hides clicks in administrator programs from us, so there the guess would be wrong.
                 bool mouseInput = ears.events != 0;
@@ -364,7 +428,6 @@ sealed class Overlay
                 double k = model.set.size / 100; follower.size = k; follower.allowSleep = model.set.naps; follower.toy = Toys.Read(model.set.toy);
                 follower.allowRoam = model.set.roam;
                 if (script == null) m.edgeFacing = area.EdgeFacing(at, S * k);
-                bool hidden = script == null && !away && known && FullScreen.Hidden(ci);
                 bool textCursor = false;
                 if (script == null)
                 {
@@ -388,7 +451,19 @@ sealed class Overlay
                 }
                 bool rest = activity.Route(fullScreen, hidden, ref m, now, locked, desktop, textCursor, mouseInput);
                 P2? corner = rest && FullScreen.Display(at) is Native.RECT screen ? new P2(screen.r / S, -screen.b / S) : (P2?)null;
-                var was = follower.pos; follower.step(dt, m, corner);
+                var was = follower.pos; bool touching = follower.Contact.HasValue;
+                follower.step(dt, m, corner);
+                // Retain the report when the user switches to the taskbar. Count
+                // only routed clicks and one impact per swing, even on a hold.
+                if (!fullScreen) menuWindow = IntPtr.Zero;
+                else if (visibleMenu || window == menuWindow)
+                {
+                    bool start = window != menuWindow;
+                    bool landed = !touching && follower.Contact.HasValue;
+                    if (start || m.Pressed || landed || Clicks.limited != deaf)
+                        Clicks = new MenuClicks(deaf, start ? null : Clicks, m, landed);
+                    menuWindow = window;
+                }
                 if (!away && script == null && follower.cue is Act cue) model.Sound(cue);
                 // Windows can reload its pointers when the theme changes.
                 CursorMark? marker = model.set.showDot ? model.set.marker : (CursorMark?)null;

@@ -33,6 +33,10 @@ After seven seconds of quiet, the cat can scoot a short distance on its bottom a
 
 When a menu closes and the app immediately hides or locks the pointer, the cat gets a moment to finish its tap on the menu button. Clicks during play leave the cat in its corner. If Windows skips a mouse notification, the cat can still react when it sees the button go down.
 
+In full-screen menus the cat also checks for short clicks between frames. After trying a menu, open **Full-screen clicks** from the tray to compare left, right and middle presses with actual paw taps. Only counts for the most recent full-screen session are kept in memory. The report disappears when you turn the cat off.
+
+If the cat follows the pointer but ignores clicks, Windows may be restricting input from a window running as administrator. Quit the game and its launcher completely, then start both normally, with the same permissions as Cat Cursor.
+
 In **Cursor → Go to the corner**, choose when the cat moves to the lower right of the display.
 
 - **When an app hides or locks the pointer** is on by default. It works in windowed games and in full screen. It ignores brief cursor changes.
