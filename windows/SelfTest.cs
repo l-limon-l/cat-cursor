@@ -347,6 +347,31 @@ static class SelfTest
                 }
             }
             Check($"next menu press waits for the approach at {fps} fps", first && second);
+
+            // Alternate between an item and its refund button as the pointer
+            // moves on before the current paw has finished its swing.
+            f = Fresh(); f.size = 0.92;
+            int clicks = 0, impacts = 0;
+            bool precise = true;
+            var previous = new P2(500, 500);
+            for (int i = 0; i < fps * 5; i++)
+            {
+                double timeToPress = clicks * 0.23 - (double)i / fps;
+                var goal = clicks % 2 == 0 ? new P2(500, 500) : new P2(594, 546);
+                double move = Math.Max(0, Math.Min(1, (0.15 - timeToPress) / 0.12));
+                var m = At(previous.x + (goal.x - previous.x) * move, previous.y + (goal.y - previous.y) * move);
+                if (timeToPress <= 0 && clicks < 16) { m.leftClicks = 1; clicks++; previous = goal; }
+                m.left = clicks > 0 && (double)i / fps - (clicks-1) * 0.23 < 0.055;
+                bool landed = f.Contact.HasValue;
+                f.step(1.0 / fps, m);
+                if (!landed && f.Contact is P2 contact)
+                {
+                    precise &= impacts % 2 == 0 ? contact.x == 500 && contact.y == 500 : contact.x == 594 && contact.y == 546;
+                    impacts++;
+                }
+                precise &= f.anim.act != Act.purr;
+            }
+            Check($"item and refund taps in order at {fps} fps", impacts == 16 && precise, impacts);
         }
         foreach (var action in new[] { Act.leftPaw, Act.rightPaw, Act.bothPaws })
         foreach (int fps in new[] { 30, 60, 144 })

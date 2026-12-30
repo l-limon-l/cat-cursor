@@ -33,6 +33,9 @@ static class DesktopCheck
     static void TestDesktop()
     {
         Application.EnableVisualStyles();
+        using (var identity = System.Security.Principal.WindowsIdentity.GetCurrent())
+            Require(new System.Security.Principal.WindowsPrincipal(identity).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator),
+                    "Windows started the desktop test with administrator rights");
         var app = new System.Windows.Application();
         var model = new Model(); model.Speak("en"); model.set.sounds = true;
         var overlay = new Overlay(model);

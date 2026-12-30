@@ -272,8 +272,10 @@ sealed class Follower
         else if (roam) anim.play(outing < 2.4 ? Act.scoot : Act.sit);
         else if (pendingTap is Act tap)
         {
-            // Sound plays on mouse down. Only swing when the paw can actually reach.
-            if (err > 45 * k) anim.play(stride);
+            // In a sequence of nearby presses start lifting the paw on the
+            // final stride. Long jumps still need a run before the first tap.
+            double reachTap = tapping ? Math.Min(130, 140 * k) : 45 * k;
+            if (err > reachTap) anim.play(stride);
             else { anim.play(tap, true); pendingTap = null; }
         }
         else if (strike) { }   // Finish contact before another reaction can interrupt it.

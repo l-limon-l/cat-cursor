@@ -23,6 +23,11 @@ jobs:
             if ($p.ExitCode) { Get-Content "$env:TEMP/catcursor-error.txt"; exit 1 }
             Copy-Item cat.ico ../shots; dotnet build -c Release -o out -nologo -v q
           }
+          $exe = [Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes((Resolve-Path 'out/Cat Cursor.exe')))
+          if (!$exe.Contains('<requestedExecutionLevel level="requireAdministrator" uiAccess="false"')) {
+            throw 'The Windows manifest does not request administrator rights'
+          }
+          "PASS the built app requests administrator rights through its manifest"
           Get-ChildItem out | Format-Table Name, Length
       - name: Test
         run: |

@@ -9,7 +9,7 @@ Your mouse pointer, replaced by a little cat that runs after your mouse. Or a fo
 ## Install on Windows
 
 1. Download the zip, right-click it and choose **Extract All**.
-2. Open **Cat Cursor.exe**. Windows shows a blue warning, because the app isn't signed (that needs a paid certificate). Click **More info > Run anyway**.
+2. Open **Cat Cursor.exe**. From version 1.6.5 the executable requests administrator rights so it can react to clicks in other elevated windows. Windows may show an unsigned-app warning and a User Account Control prompt. Only approve a copy you trust.
 
 There is nothing else to install. The cat's icon sits next to the clock, and Control-Alt-Shift-C turns it on or off. To remove the app, quit it from that icon and delete the extracted folder.
 
@@ -17,7 +17,9 @@ The cat works offline. Quitting restores your normal pointer.
 
 ### Updates
 
-Starting with 1.6.3 the tray menu has **Updates → Automatic updates**, on by default. Older installs need one manual upgrade. Quit the old copy and extract the new one to a writable folder. Your styles and preferences stay in your Windows profile.
+The tray menu has **Updates → Automatic updates**, on by default since 1.6.3. The updater runs with the same privileges as the app.
+
+**Moving to 1.6.5 from a non-elevated copy** — the old updater cannot display the administrator prompt. Quit the old copy from the tray, extract the new ZIP to a folder you control and open **Cat Cursor.exe**. Your styles and preferences stay in your Windows profile.
 
 The app checks the latest stable [GitHub release](https://github.com/l-limon-l/cat-cursor/releases/latest) on startup and every 12 hours. It checks the Windows ZIP against the SHA-256 digest from GitHub and verifies the app name and version. It waits for 30 seconds without input, a visible, unlocked pointer and no full-screen app, open settings or tray menu before restarting. If the new process exits during startup, it restores the previous executable. To update on demand, use **Updates → Check for updates** and reopen the menu to install the download.
 
@@ -35,7 +37,7 @@ When a menu closes and the app immediately hides or locks the pointer, the cat g
 
 In full-screen menus the cat also checks for short clicks between frames. After trying a menu, open **Full-screen clicks** from the tray to compare left, right and middle presses with actual paw taps. Only counts for the most recent full-screen session are kept in memory. The report disappears when you turn the cat off.
 
-If the cat follows the pointer but ignores clicks, Windows may be restricting input from a window running as administrator. Quit the game and its launcher completely, then start both normally, with the same permissions as Cat Cursor.
+If the cat follows the pointer but ignores clicks, check that the tray shows version 1.6.5 or later. Some games restrict input even when the cat runs as administrator.
 
 In **Cursor → Go to the corner**, choose when the cat moves to the lower right of the display.
 
