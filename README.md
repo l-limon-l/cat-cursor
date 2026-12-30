@@ -4,15 +4,15 @@ Your mouse pointer, replaced by a little cat that runs after your mouse. Or a fo
 
 ![Characters running and talking](docs/demo.gif)
 
-**[Download for Mac](https://github.com/brocketdesign/cat-cursor/releases/latest/download/Cat-Cursor.zip)** · macOS 14 or later, Apple Silicon and Intel
+**[Download for Windows](https://github.com/l-limon-l/cat-cursor/releases/latest/download/Cat-Cursor-Windows.zip)** · Windows 10 or 11
 
-**[Download for Windows](https://github.com/brocketdesign/cat-cursor/releases/latest/download/Cat-Cursor-Windows.zip)** · Windows 10 or 11, new and a little less tested
+**[Build for Mac](#build-it-yourself)** · macOS 14 or later, Apple Silicon and Intel
 
 [Watch the video](https://github.com/brocketdesign/cat-cursor/releases/latest/download/cat-cursor-square.mp4)
 
 ## Install on a Mac
 
-1. Download and open the zip, then drag **Cat Cursor** to your Applications folder.
+1. [Build this version from source](#build-it-yourself) or download the [upstream Mac release](https://github.com/brocketdesign/cat-cursor/releases/latest/download/Cat-Cursor.zip) and drag **Cat Cursor** to your Applications folder. The upstream build has its own features and sounds.
 2. Open it. macOS blocks it the first time, because the app isn't registered with Apple (that needs a paid developer account).
 3. Go to **System Settings > Privacy & Security**, scroll down and click **Open Anyway**. You only do this once.
 
