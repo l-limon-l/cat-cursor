@@ -15,18 +15,20 @@ struct MouseSample
     public float? volume;                               // set when the volume just changed
     public bool busy, small, typed;
     public P2? watch;     // safe place to sit beside the caret, in screen points
+    public double otherWatchX;
     public bool faceRight, hasCaret;
 
     public void WatchBeside(P2 anchor, P2 lower, P2 upper, double k, bool caret = true)
     {
         hasCaret = caret;
         faceRight = anchor.x - lower.x > 110 * k;
-        double x = anchor.x + (faceRight ? -55 : 55) * k;
+        double offset = (faceRight ? -55 : 55) * k;
+        double Seat(double x) => Math.Max(lower.x + 55 * k, Math.Min(upper.x - 55 * k, x));
+        otherWatchX = Seat(anchor.x - offset);
         // A mouse fallback can be below the baseline, unlike the top of a real caret.
         double above = 32 * k + (caret ? 8 : 38);
         double y = upper.y - anchor.y > 88 * k + above ? anchor.y + above : anchor.y - 96 * k - 24;
-        watch = new P2(Math.Max(lower.x + 55 * k, Math.Min(upper.x - 55 * k, x)),
-                       Math.Max(lower.y + 32 * k, Math.Min(upper.y - 85 * k, y)));
+        watch = new P2(Seat(anchor.x + offset), Math.Max(lower.y + 32 * k, Math.Min(upper.y - 85 * k, y)));
     }
 }
 
@@ -50,9 +52,40 @@ sealed class Follower
     public const double WatchTime = 1.65;
     public bool Watching { get; private set; }
     public void StopWatching() { watchUntil = 0; Watching = false; }
-    bool watchingCaret;
+    bool watchingCaret, watchRight;
     P2 watchSpot;
-    float watchHeading;
+    int lineDirection;
+
+    void Watch(MouseSample m, P2 focus)
+    {
+        bool start = clock >= watchUntil;
+        // Some editors intermittently drop the caret while updating the line.
+        // Don't substitute the (possibly distant) mouse between two real samples.
+        if (start || m.hasCaret && (!watchingCaret || Math.Abs(focus.y - watchSpot.y) > 10 * size))
+        {
+            watchSpot = focus; watchingCaret = m.hasCaret;
+            watchRight = m.faceRight;
+            lineDirection = 0;
+            anim.typingLook = 0;
+        }
+        else if (m.hasCaret)
+        {
+            // Keep the same side of the line when edits cross the left margin.
+            if (watchRight != m.faceRight) focus.x = m.otherWatchX;
+            double reach = Math.Max(48, 76 * size);
+            double dx = focus.x - watchSpot.x;
+            // Small edits only turn the head. Once walking, extend the same trip
+            // with each new letter and ignore brief corrections in reverse.
+            if (Math.Abs(dx) >= reach || dx * lineDirection > 0)
+            {
+                lineDirection = Math.Sign(dx);
+                watchSpot.x = focus.x;
+            }
+            anim.typingLook = clamp((float)((focus.x - watchSpot.x) / reach), -1, 1);
+        }
+        watchUntil = clock + WatchTime;
+        anim.KeyBeat();
+    }
 
     // Keep the whole routine near the lower edge. The trip to the corner is not part of the nap.
     P2 Corner(P2 edge, double dt, out Act pose)
@@ -83,17 +116,7 @@ sealed class Follower
         double dx = m.p.x - from.x, moved = hypot(dx, m.p.y - from.y), wasIdle = idle;
         if (moved > 0.5 || m.leftClicks + m.rightClicks + m.otherClicks > 0 || m.scroll != 0) idle = 0; else idle += dt;
         if (idle == 0 || m.left || m.right || m.other || m.volume != null) watchUntil = 0;
-        else if (m.typed && m.watch is P2 focus)
-        {
-            // Stay seated through small edits and missing caret samples.
-            if (clock >= watchUntil || m.hasCaret && (!watchingCaret || Math.Abs(focus.x - watchSpot.x) > 44 * size ||
-                                                      Math.Abs(focus.y - watchSpot.y) > 10 * size))
-            {
-                watchSpot = focus; watchingCaret = m.hasCaret;
-                watchHeading = m.faceRight ? -0.8f : -2.35f;
-            }
-            watchUntil = clock + WatchTime; anim.KeyBeat();
-        }
+        else if (m.typed && m.watch is P2 focus) Watch(m, focus);
         bool watching = clock < watchUntil;
         Watching = watching;
         if (watching) m.p = watchSpot;
@@ -124,9 +147,11 @@ sealed class Follower
             ? new P2(m.p.x - px / leash * reachLeash, m.p.y - py / leash * reachLeash) : tail;
         // When chasing, the cat faces its own path, including the camera's foreshortening.
         // Only let the pointer steer directly once it's within a paw's reach.
-        bool chasing = dist > (resting || watching ? 9 : 45) * k;
+        if (!watching || dist < 1.2 * k) lineDirection = 0;
+        bool alongLine = lineDirection != 0;
+        bool chasing = alongLine || dist > (resting || watching ? 9 : 45) * k;
         if (chasing) wanted = Rig.GroundHeading(to.x, to.y + (resting || watching ? 0 : 1));
-        else if (watching) wanted = watchHeading;
+        else if (watching) wanted = watchRight ? -0.8f : -2.35f;
         else if (resting) wanted = Math.Abs(dx) > 0.01 ? (dx > 0 ? -0.1f : -PI + 0.1f) : -2.35f;
         else if (leash > reachLeash && moved > 0) wanted = Rig.GroundHeading(px, py);
         // Settle facing the viewer, so the body never hides what the pointer is on for long.
@@ -156,7 +181,15 @@ sealed class Follower
             double alignment = (ex * g.x + ey * g.y) / (err * hypot(g.x, g.y));
             cruise *= 0.09 + 0.91 * smooth((float)(alignment / 0.85));
         }
-        speedLimit = Math.Min(cruise, speedLimit + accel * dt);
+        if (alongLine)
+        {
+            // Smooth the discrete jumps of the caret into one walk. Leave room
+            // for a run after a paste or a large jump along the line.
+            double pace = Math.Min(cruise, remaining * 5.5);
+            if (remaining < (act == Act.run ? 72 : 160) * k) pace = Math.Min(pace, 148 * k);
+            speedLimit += (pace - speedLimit) * (1 - Math.Exp(-20 * dt));
+        }
+        else speedLimit = Math.Min(cruise, speedLimit + accel * dt);
         P2 before = pos;
         if (remaining > 0)
         {
@@ -174,7 +207,7 @@ sealed class Follower
         if (!m.left) { downAt = null; dragging = false; } else if (downAt is P2 d && hypot(m.p.x - d.x, m.p.y - d.y) > 6) dragging = true;
         if (m.scroll != 0) scrollAmount = m.scroll;
         scrollIdle = m.scroll != 0 ? 0 : scrollIdle + dt;
-        bool moving = unit > (act == Act.walk || act == Act.run ? 9 : 17) || err > 9 * k;
+        bool moving = alongLine || unit > (act == Act.walk || act == Act.run ? 9 : 17) || err > 9 * k;
         Act stride = groundSpeed > (act == Act.run ? 135 : 175) ? Act.run : Act.walk;
         void Hit(Act a) { anim.play(a, true); cue = a; }
         if (resting)

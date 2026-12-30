@@ -129,6 +129,58 @@ static class SelfTest
         Check("small edits and missing caret samples stay seated", acts.SetEquals(new[] { Act.typing }) && M.hypot(cat.pos.x - seat.x, cat.pos.y - seat.y) < 1);
     }
 
+    static void TypingTest()
+    {
+        // A stationary mouse and a moving chat caret. A mix of narrow and wide characters
+        // arrives in bursts, including occasional missing caret positions from the editor.
+        foreach (int fps in new[] { 30, 60, 144 })
+        {
+            var f = Fresh();
+            MouseSample Edit(double x, double y, bool caret = true)
+            {
+                var m = At(500, 500); m.typed = true;
+                m.WatchBeside(caret ? new P2(x, y) : m.p, new P2(), new P2(1400, 900), f.size, caret);
+                return m;
+            }
+            double dt = 1.0 / fps, x = 400;
+            Go(1, f, (t, i) => Edit(x, 460));
+            int entered = 0, runs = 0, key = 0;
+            double turn = 0, next = 0;
+            bool forward = true;
+            for (int i = 0; i < fps * 3.5; i++)
+            {
+                var m = At(500, 500);
+                if (i * dt >= next && key < 24)
+                {
+                    x += key % 2 == 0 ? 13 : 9;
+                    next += key % 3 == 0 ? 0.14 : 0.08;
+                    key++; m = Edit(x, 460, key % 9 != 0);
+                }
+                var prev = f.anim.act; var heading = f.anim.heading; var prevX = f.pos.x;
+                f.step(dt, m);
+                turn += Math.Abs(M.wrapAngle(f.anim.heading - heading));
+                if (prev == Act.typing && f.anim.act != Act.typing) entered++;
+                if (prev != Act.run && f.anim.act == Act.run) runs++;
+                forward &= f.pos.x + 0.01 >= prevX && f.Watching;
+            }
+            Check($"one steady walk along a chat line at {fps} fps", forward && entered == 1 && runs == 0 && turn < 1.8,
+                  $"starts {entered}, runs {runs}, {turn * 180 / Math.PI:0} degrees total");
+            Check($"settles beside the last character at {fps} fps", f.anim.act == Act.typing &&
+                Math.Abs(f.pos.x - Edit(x, 460).watch.Value.x) < 1);
+            var seat = f.pos;
+            var edits = Go(0.7, f, (t, i) => Edit(x - i % 3 * 10, 460));
+            Check($"short corrections stay seated at {fps} fps", edits.SetEquals(new[] { Act.typing }) && Math.Abs(f.pos.x - seat.x) < 1);
+            var wrap = Edit(360, 438);
+            Go(1.1, f, (t, i) => i == 0 ? wrap : At(500, 500));
+            Check($"follows a line wrap at {fps} fps", f.anim.act == Act.typing && f.gap < 1);
+            Go(1, f, (t, i) => Edit(76, 412));
+            seat = f.pos;
+            var edge = Go(1, f, (t, i) => Edit(i % 12 < 6 ? 84 : 76, 412));
+            Check($"editing at the left margin keeps the same side at {fps} fps",
+                edge.SetEquals(new[] { Act.typing }) && Math.Abs(f.pos.x - seat.x) < 1);
+        }
+    }
+
     static void EdgeTest()
     {
         var bounds = new Rectangle(-1920, -200, 1920, 1080);
@@ -164,7 +216,7 @@ static class SelfTest
 
     public static bool Logic(string path)
     {
-        FullScreenTest(); MotionTest(); EdgeTest();
+        FullScreenTest(); MotionTest(); TypingTest(); EdgeTest();
         var f = Fresh(); Check("settles to idle", f.anim.act == Act.idle, f.anim.act);
         var paw = Rig.ProjectGround(M.cos(f.anim.heading) * 33, M.sin(f.anim.heading) * 33);
         Check("paws rest on the pointer", M.hypot(f.pos.x + paw.x * 0.72 - 500, f.pos.y + paw.y * 0.72 - 501) < 2);
@@ -273,17 +325,18 @@ static class SelfTest
         var f = new Follower(); f.jump(new P2(100, -255));
         using (var pos = new StreamWriter(Path.Combine(dir, "position.csv")))
         using (var layer = new Surface(241, 221))
-        for (int i = 0; i < 360; i++)
+        for (int i = 0; i < 510; i++)
         {
             double t = i / 60.0;
             var m = At(125 + Math.Min(220, t * 145), -255);
             if (t >= 1.6) m.p = new P2(920, -255 + Math.Min(253, (t - 1.6) * 430));
             if (t >= 2.65) m.p = new P2(1, -375);
             if (t >= 3.9) m.p = new P2(490, -250);
-            if (t >= 4.55 && i % 9 == 0)
+            // Follow 24 characters at ten per second, then settle above the line.
+            if (i >= 273 && i < 273 + 24 * 6 && (i - 273) % 6 == 0)
             {
                 m.typed = true;
-                m.WatchBeside(new P2(535 + (i - 273) / 9 * 6, -250), new P2(0, -420), new P2(960, 0), f.size);
+                m.WatchBeside(new P2(408 + (i - 273) * 2, -296), new P2(0, -420), new P2(960, 0), f.size);
             }
             f.step(1.0 / 60, m);
             var frame = Still.Frame(f.anim, style);
@@ -319,7 +372,9 @@ static class SelfTest
         foreach (var a in new[] { Act.run, Act.leftPaw, Act.roll, Act.meow, Act.fall }) Check("shows " + a, seen.Contains(a));
 
         // Real input, sent through Windows itself
-        long arrow = SystemPointer.Fingerprint(); seen.Clear(); o = new Overlay(model); o.watch = (t, s, f) => { lock (seen) seen.Add(f.anim.act); };
+        long arrow = SystemPointer.Fingerprint(); seen.Clear(); o = new Overlay(model);
+        var typing = new List<Act>();
+        o.watch = (t, s, f) => { lock (seen) { seen.Add(f.anim.act); if (f.Watching) typing.Add(f.anim.act); } };
         void Send(int x, int y, int data, int flags) => Native.SendInput(1, new[] { new Native.MOUSEINPUT { dx = x, dy = y, data = data, flags = flags } }, System.Runtime.InteropServices.Marshal.SizeOf(typeof(Native.MOUSEINPUT)));
         void Move(double x, double y) => Send((int)(x * 65535), (int)(y * 65535), 0, 0x8001);
         // Headless desktops may start with the system pointer hidden until the first mouse input.
@@ -338,9 +393,9 @@ static class SelfTest
         void Key() { foreach (int up in new[] { 0, 2 }) Native.SendInput(1, new[] { new Native.MOUSEINPUT { type = (IntPtr)1, dx = 0x10, dy = up } }, System.Runtime.InteropServices.Marshal.SizeOf(typeof(Native.MOUSEINPUT))); }
         bool Soon(Func<bool> f) => SpinWait.SpinUntil(() => { Thread.Sleep(30); return f(); }, 3000);
         Check("asks Windows what it may hear", Reach.Now() == Hearing.all, Reach.Now());
-        using (var form = new System.Windows.Forms.Form())
+        using (var form = new System.Windows.Forms.Form { Width = 540, StartPosition = System.Windows.Forms.FormStartPosition.CenterScreen })
         using (var button = new System.Windows.Forms.Button())
-        using (var field = new System.Windows.Forms.TextBox { Top = 45 })
+        using (var field = new System.Windows.Forms.TextBox { Top = 45, Width = 440 })
         {
             form.Controls.Add(button); form.Controls.Add(field); form.Show(); form.Activate();
             void Pump(int ms)
@@ -356,6 +411,18 @@ static class SelfTest
             System.Windows.Forms.SendKeys.SendWait("abc"); Pump(1200);
             Check("the cat watches a writable field", field.Text == "abc" && Saw(Act.typing));
             Check("typing keeps the marker visible", SystemPointer.Fingerprint() == dot);
+            double seat = o.follower.pos.x;
+            lock (seen) typing.Clear();
+            for (int i = 0; i < 24; i++) { System.Windows.Forms.SendKeys.SendWait("m"); Pump(100); }
+            Pump(950);
+            lock (seen)
+            {
+                int starts = 0; var prior = Act.typing;
+                foreach (var act in typing) { if (prior == Act.typing && act != prior) starts++; prior = act; }
+                double travel = o.follower.pos.x - seat;
+                Check("one continuous trip along the Windows text field", field.Text.Length == 27 && starts == 1 &&
+                      prior == Act.typing && travel > 100, $"starts {starts}, {travel:0} px, final pose {prior}");
+            }
         }
         var shapes = new HashSet<long> { dot };
         foreach (var marker in new[] { CursorMark.ring, CursorMark.cross, CursorMark.paw })

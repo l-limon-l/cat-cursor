@@ -2,7 +2,7 @@ name: Browser typing
 on:
   push:
     branches: [windows, main]
-    paths: ['windows/TextFocus.cs', 'windows/Overlay.cs', '.github/workflows/typing.yml']
+    paths: ['windows/TextFocus.cs', 'windows/Overlay.cs', 'windows/Follower.cs', 'windows/Pose.cs', '.github/workflows/typing.yml']
 permissions:
   contents: read
 jobs:

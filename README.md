@@ -30,7 +30,7 @@ In **Cursor → Go to the corner**, choose when the cat moves to the lower right
 
 Turn both off to keep the cat by the pointer. The Windows desktop and taskbar never trigger a trip to the corner. In the corner it naps, stretches, takes a short walk and plays with the selected toy, all silently. It comes back when the hidden pointer reappears or the visible pointer moves. You can turn naps off or select no toy.
 
-The cat taps its paws when Windows identifies a focused, editable text field. It follows the insertion point in short steps and stays seated during small edits. If a field exposes no caret position, it watches above the pointer. The app checks focus, editability and caret coordinates without reading text or key codes. Turn off **Watch while I type** to keep the cat by the mouse.
+The cat taps its paws when Windows identifies a focused, editable text field. For short edits it stays seated and turns its head. As you keep typing, it walks along the line and sits down when you pause. If a field exposes no caret position, it watches above the pointer. The app checks focus, editability and caret coordinates without reading text or key codes. Turn off **Watch while I type** to keep the cat by the mouse.
 
 It also has a ball of yarn you can throw around the screen (in the same menu).
 

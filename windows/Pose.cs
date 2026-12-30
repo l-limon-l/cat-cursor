@@ -97,6 +97,7 @@ sealed class Animator
     float rollPhase => frac(t / rollDuration);
     public float rollAngle => rollDirection * 2 * PI * smooth((rollPhase - 0.14f) / 0.72f);
     public float rollLift => 13 * sin(PI * clamp01((rollPhase - 0.1f) / 0.78f));
+    public float typingLook;        // caret movement along the line, from -1 to 1
     float keyAge = 1, keySide = 1;
     public void KeyBeat() { if (keyAge > 0.11f) { keyAge = 0; keySide *= -1; } }
     public float typingBeat => sin(PI * clamp01(keyAge / 0.25f));
@@ -219,7 +220,7 @@ sealed class Animator
             sit(ref p);
             float beat = typingBeat, scan = sin(t * 3.2f);
             p.head.x += 5 + beat * 2; p.head.z -= 6 + beat * 3;
-            p.headPitch = -0.12f; p.headYaw = scan * 0.23f; p.headRoll = 0.11f * scan + 0.08f * keySide * beat;
+            p.headPitch = -0.12f; p.headYaw = typingLook * 0.44f + scan * 0.08f; p.headRoll = 0.11f * scan + 0.08f * keySide * beat;
             p.earBack = beat * 0.24f; p.tailSide *= viewSide; p.tailSideCurl *= viewSide;
             var tap = new V3(10, 0, 12) * beat;
             if (keySide > 0) p.fl += tap; else p.fr += tap;
