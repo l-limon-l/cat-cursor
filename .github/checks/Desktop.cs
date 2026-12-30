@@ -111,7 +111,7 @@ static class DesktopCheck
         Cursor.Position = goal;
         var input = new[] { new Native.MOUSEINPUT { flags = 2 }, new Native.MOUSEINPUT { flags = 4 },
                             new Native.MOUSEINPUT { flags = 1, dx = 80 } };
-        Native.SendInput((uint)input.Length, input, Marshal.SizeOf(typeof(Native.MOUSEINPUT)));
+        Native.SendInput(input.Length, input, Marshal.SizeOf(typeof(Native.MOUSEINPUT)));
         Pump(420);
         var trail = FindWindow(null, "Cat Cursor trail");
         Shot(new Rectangle(center.X - 180, center.Y - 140, 590, 410), "return").Dispose();
