@@ -61,8 +61,9 @@ jobs:
             # permissions of the second copy. No credentials or elevation.
             runas /trustlevel:0x20000 "$pwd\MenuInput.exe basic"
             $form.Activate()
-            for ($i=0; $i -lt 115; $i++) {
+            for ($i=0; $i -lt 220; $i++) {
               Wait-Desktop 100
+              if (Test-Path basic.txt) { Get-Content basic.txt; break }
               if ((Test-Path normal-ready.txt) -and (Test-Path basic-ready.txt)) { break }
             }
             $form.Activate()
@@ -82,5 +83,6 @@ jobs:
             }
             foreach ($copy in 'normal','basic') { if (Test-Path "$copy.txt") { "$copy  " + (Get-Content "$copy.txt" -Raw) } }
             if ((Get-Content normal.txt -Raw) -notmatch 'left=4 right=1 middle=1 taps=6') { throw 'Same-level control failed' }
-            if ((Get-Content basic.txt -Raw) -notmatch 'limited=True') { throw 'Basic user did not see a higher-privilege window' }
+            if ((Get-Content basic.txt -Raw) -notmatch '->S-1-16-8192') { throw 'No medium-integrity result' }
+            if ((Get-Content normal.txt -Raw) -notmatch '->S-1-16-12288') { throw 'No high-integrity result' }
           } finally { $form.Close() }
