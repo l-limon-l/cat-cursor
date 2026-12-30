@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: dotnet build windows -c Release -o out -nologo -v q
-      - name: Try a button, an input, a read-only field and an editable chat box
+      - name: Check ordinary fields and a live chat embedded in a frame
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
@@ -42,10 +42,27 @@ jobs:
           <input id="input">
           <input readonly id="readonly">
           <div contenteditable="true" id="chat" role="textbox">Chat</div>
+          <iframe style="position:fixed;bottom:40px;right:40px;width:340px;height:240px" src="live.html"></iframe>
           <script>
           addEventListener('keydown', e => { if (e.key === 'a') document.title = 'Cat test ' + e.target.id })
+          addEventListener('message', e => document.title = 'Cat test ' + e.data)
           </script>
           '@ | Set-Content test.html -Encoding UTF8
+          @'
+          <!doctype html><style>
+          body {font: 16px/22px monospace}
+          #live {position: absolute; bottom: 18px; left: 30px; width: 230px; overflow-wrap: anywhere}
+          </style>
+          <div aria-live="polite" id="messages"></div>
+          <div id="live" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Live chat"><br></div>
+          <button id="send">Send</button>
+          <script>
+          let count = 0;
+          setInterval(() => messages.textContent = 'Message ' + ++count, 110);
+          live.oninput = () => parent.postMessage('live ' + live.textContent.length, '*');
+          send.onfocus = () => parent.postMessage('send', '*');
+          </script>
+          '@ | Set-Content live.html -Encoding UTF8
           $url = ([uri](Resolve-Path test.html).Path).AbsoluteUri
           $env:CATCURSOR_DIR = "$pwd\settings"
           $app = Start-Process 'out/Cat Cursor.exe' -ArgumentList '--background' -PassThru
@@ -92,6 +109,29 @@ jobs:
               if ($watching -ne ($name -in 'input','chat')) { $errors++ }
               Start-Sleep -Seconds 2
             }
+            [System.Windows.Forms.SendKeys]::SendWait('{TAB}')
+            Start-Sleep -Milliseconds 400
+            $positions = @()
+            foreach ($i in 1..54) {
+              if ($window.MainWindowHandle -ne [DesktopProbe]::GetForegroundWindow()) { throw 'Browser lost focus in live chat' }
+              [System.Windows.Forms.SendKeys]::SendWait('a')
+              Start-Sleep -Milliseconds 77
+              if (![DesktopProbe]::GetWindowRect($layer, [ref]$r)) { throw 'Missing cat layer' }
+              $x = [int](($r.left+$r.right)/2)
+              $y = [int]($r.bottom-($r.bottom-$r.top)*58/220)
+              $positions += "($x,$y)"
+            }
+            "Live chat positions $positions"
+            Start-Sleep -Milliseconds 400
+            $window.Refresh()
+            if ($window.MainWindowTitle -notlike 'Cat test live 54*') { throw "Chat lost input, got $($window.MainWindowTitle)" }
+            Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+            $edit = [System.Windows.Automation.AutomationElement]::FocusedElement
+            "Editor type $($edit.Current.ControlType.ProgrammaticName), bounds $($edit.Current.BoundingRectangle), patterns $($edit.GetSupportedPatterns().ProgrammaticName)"
+            [System.Windows.Forms.SendKeys]::SendWait('{TAB}')
+            Start-Sleep -Milliseconds 900
+            $window.Refresh()
+            if ($window.MainWindowTitle -notlike 'Cat test send*') { throw 'Cannot leave the live chat' }
             if ($errors) { throw "$errors unexpected typing reactions" }
           } finally {
             foreach ($p in $browser,$app) { if (!$p.HasExited) { $p.Kill() } }
