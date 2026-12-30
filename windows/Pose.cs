@@ -7,6 +7,7 @@ enum EyeMode { open = 0, happy = 1, closed = 2, dizzy = 3 }
 
 static class Acts
 {
+    public static bool IsTap(this Act a) => a == Act.leftPaw || a == Act.rightPaw || a == Act.bothPaws;
     public static string Label(this Act a) => Lang.L("move." + a);
     /// Length of one play; null = lasts as long as the situation does.
     public static float? Duration(this Act a)
@@ -130,7 +131,7 @@ sealed class Animator
         float liftCape = act == Act.run || act == Act.drag ? 1 : act == Act.walk ? 0.42f : 0;
         wind += (liftCape - wind) * (1 - (float)Math.Exp(-8 * dt));
         // While the button is held, freeze the tap at the moment of contact.
-        if (held && (act == Act.leftPaw || act == Act.rightPaw || act == Act.bothPaws) && t > 0.16f) t = 0.16f; else t += dt;
+        t = held && act.IsTap() ? min(t + dt, 0.16f) : t + dt;
         if (act.Duration() is float d && t > d) t = d;
         if (act == Act.play) toyTime = t;
         toyShow += ((act == Act.play ? 1 : 0) - toyShow) * (1 - (float)Math.Exp(-(act == Act.play ? 9 : 16) * dt));

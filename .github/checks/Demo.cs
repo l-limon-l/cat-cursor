@@ -52,13 +52,15 @@ static class Demo
 
         var area = new DisplayArea(new Rectangle(0,0,w*3,h*2));
         var cat = new Follower { size = 1, toy = Plaything.yarn };
-        var skin = Style.Builtins.First(s => s.id == "tuxedo");
+        var skin = Style.FromJson(Style.Builtins.First(s => s.id == "siamese").ToJson());
+        skin.accessory = Accessory.santa;
+        var menu = new FullScreen(new Settings());
         cat.jump(new P2(365,-245));
         using (var scene = new Bitmap(w*3,h*2))
         using (var layer = new Surface(241,221))
         using (var g = Graphics.FromImage(scene))
         using (var log = new StreamWriter("movement/frames.csv"))
-        for (int n = -180; n < 570; n++)
+        for (int n = -180; n < 675; n++)
         {
             var mouse = new MouseSample { p = new P2(410,-260) };
             bool hidden = n >= 156 && n < 480;
@@ -66,7 +68,18 @@ static class Demo
             if (n == 480 || n == 105) mouse.leftClicks++;
             if (n == 510) mouse.rightClicks++;
             if (n == 540) mouse.otherClicks++;
-            cat.step(Dt, mouse, hidden ? new P2(w*3,-h*2) : (P2?)null);
+            // A final menu button closes the menu, hides the cursor and
+            // locks it to the centre even before the button comes back up.
+            if (n >= 570) mouse.p = new P2(372,-150);
+            if (n >= 594)
+            {
+                hidden = true;
+                mouse.p = new P2(w*1.5,-h);
+                mouse.left = n < 597;
+                if (n == 594) { mouse.leftClicks = 1; mouse.pressedAt = mouse.p; }
+            }
+            bool rest = menu.Route(true, hidden, ref mouse, (n+180)*Dt, locked:hidden);
+            cat.step(Dt, mouse, rest ? new P2(w*3,-h*2) : (P2?)null);
             if (n < 0) continue;
             g.Clear(Background);
             var rig = Still.Frame(cat.anim,skin);
@@ -78,7 +91,6 @@ static class Demo
             {
                 int x = (int)mouse.p.x, y = (int)-mouse.p.y;
                 g.FillEllipse(Brushes.White,x-4,y-4,9,9); g.FillEllipse(Brushes.Black,x-2,y-2,5,5);
-                if (cat.Contact.HasValue) g.DrawEllipse(Pens.Gold,x-8,y-8,16,16);
             }
             scene.Save($"movement/{n:000}.png", ImageFormat.Png);
             log.WriteLine($"{n},{cat.anim.act},{(int)p.x},{(int)p.y},{cat.Contact.HasValue}");

@@ -81,9 +81,73 @@ static class DesktopCheck
                 model.Save();
                 var copy = new Model();
                 Require(!copy.set.autoUpdates && copy.set.hideInCaptures, "tray and capture preferences saved");
+                model.set.hideInCaptures = false;
+                form.Activate();
+                MenuClicks(overlay, model, center);
             }
             finally { overlay.Stop(); }
         }
+    }
+    static void MenuClicks(Overlay overlay, Model model, Point center)
+    {
+        model.Select("siamese");
+        model.Edit(s => s.accessory = Accessory.santa);
+        var goal = new Point(center.X - 120, 140);
+        var scale = Native.Scale(new Native.POINT { x = goal.X, y = goal.Y });
+        void Send(int flags)
+        {
+            var input = new[] { new Native.MOUSEINPUT { flags = flags } };
+            Require(Native.SendInput(1, input, Marshal.SizeOf(typeof(Native.MOUSEINPUT))) == 1, "test window mouse event " + flags);
+        }
+        void Tap(Act expected, int down, bool relock)
+        {
+            Cursor.Position = goal; Pump(1200);
+            var hit = new ManualResetEventSlim();
+            int cues = 0;
+            double error = double.PositiveInfinity;
+            overlay.watch = (t, bitmap, cat) =>
+            {
+                if (cat.cue == expected) Interlocked.Increment(ref cues);
+                if (cat.anim.act != expected || !cat.Contact.HasValue || hit.IsSet) return;
+                var paw = Still.Frame(cat.anim, model.Current).paw;
+                if (!GetWindowRect(overlay.LayerHandle, out var layer)) return;
+                double z = cat.size * cat.shrink * scale;
+                error = M.hypot(layer.l + paw.x*z - goal.X, layer.b - paw.y*z - goal.Y);
+                hit.Set();
+            };
+            try
+            {
+                Send(down);
+                try
+                {
+                    if (relock)
+                    {
+                        Cursor.Hide();
+                        Cursor.Clip = new Rectangle(center, new Size(1, 1));
+                    }
+                    Pump(90);
+                }
+                finally { Send(down << 1); }
+                for (int i = 0; i < 100 && !hit.IsSet; i++) Pump(10);
+                Shot(new Rectangle(goal.X-150, goal.Y-125, 300, 200), relock ? "menu-relock" : "menu-" + expected).Dispose();
+                Pump(450);
+                Require(hit.IsSet && error < 1.5 && Volatile.Read(ref cues) == 1,
+                    $"menu {expected} at the original button, relock {relock}, error {error:0.00}px, cues {cues}");
+            }
+            finally
+            {
+                overlay.watch = null;
+                if (relock) { Cursor.Clip = Rectangle.Empty; Cursor.Show(); }
+            }
+        }
+        Tap(Act.leftPaw, 2, true);
+        // Last test in this process. Unregister our own raw mouse so only
+        // Windows' polled button state reaches the overlay.
+        var remove = new[] { new Native.RAWDEVICE { page = 1, usage = 2, flags = 1 } };
+        Require(Native.RegisterRawInputDevices(remove, 1, 8 + IntPtr.Size), "test polling without raw mouse messages");
+        Tap(Act.leftPaw, 2, false);
+        Tap(Act.rightPaw, 8, false);
+        Tap(Act.bothPaws, 32, false);
     }
     static void PauseTest(Overlay overlay, Model model, Point center)
     {

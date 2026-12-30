@@ -60,11 +60,47 @@ sealed class TrailLayer : Layer
     }
 }
 
+/// Raw input catches clicks shorter than a frame and carries the original
+/// coordinates. Some apps only expose the button state to a background window.
+sealed class MouseButton
+{
+    int presses;
+    bool held, polledFirst, rawFirst;
+    public Native.POINT Point { get; private set; }
+
+    public void Raw(int flags, int mask, Native.POINT at)
+    {
+        if ((flags & mask) != 0)
+        {
+            if (!polledFirst) { presses++; Point = at; }
+            polledFirst = false;
+            rawFirst = true;
+        }
+        if ((flags & (mask << 1)) != 0) polledFirst = rawFirst = false;
+    }
+
+    public int Read(bool down, Native.POINT at)
+    {
+        // Count a rising edge once even if WM_INPUT and GetAsyncKeyState
+        // arrive on opposite sides of a frame boundary.
+        if (down && !held && !rawFirst && presses == 0)
+        {
+            presses++; Point = at; polledFirst = true;
+        }
+        if (!down) polledFirst = false;
+        if (down || presses == 0) rawFirst = false;
+        held = down;
+        int count = presses; presses = 0;
+        return count;
+    }
+}
+
 /// Hears clicks and scrolling anywhere on the screen. It never registers for the keyboard.
 sealed class Ears : NativeWindow, IDisposable
 {
-    public int left, right, other, events; public double scroll;
-    public Native.POINT point, leftAt, rightAt, otherAt;
+    readonly MouseButton left = new MouseButton(), right = new MouseButton(), middle = new MouseButton();
+    public int events; double scroll;
+    public Native.POINT point;
     readonly byte[] buf = new byte[128];
     public Ears()
     {
@@ -79,13 +115,31 @@ sealed class Ears : NativeWindow, IDisposable
             if (Native.GetRawInputData(m.LParam, 0x10000003, buf, ref n, head) > 0 && BitConverter.ToInt32(buf, 0) == 0)
             {
                 events++; int f = BitConverter.ToUInt16(buf, head + 4); short d = BitConverter.ToInt16(buf, head + 6);
-                if ((f & 1) != 0) { left++; leftAt = point; }
-                if ((f & 4) != 0) { right++; rightAt = point; }
-                if ((f & 0x10) != 0) { other++; otherAt = point; }
+                left.Raw(f, 1, point); right.Raw(f, 4, point); middle.Raw(f, 0x10, point);
                 if ((f & 0xC00) != 0) scroll += d / 120.0 * 6;
             }
         }
         base.WndProc(ref m);
+    }
+    static bool Down(int key) => (Native.GetAsyncKeyState(key) & 0x8000) != 0;
+    public MouseSample Read(Native.POINT at, double scale, bool swapped)
+    {
+        var primary = swapped ? right : left;
+        var secondary = swapped ? left : right;
+        var m = new MouseSample {
+            p = new P2(at.x / scale, -at.y / scale), scroll = scroll,
+            left = Down(swapped ? 2 : 1), right = Down(swapped ? 1 : 2), other = Down(4)
+        };
+        m.leftClicks = primary.Read(m.left, at);
+        m.rightClicks = secondary.Read(m.right, at);
+        m.otherClicks = middle.Read(m.other, at);
+        if (m.Pressed)
+        {
+            var press = m.leftClicks > 0 ? primary.Point : m.rightClicks > 0 ? secondary.Point : middle.Point;
+            m.pressedAt = new P2(press.x / scale, -press.y / scale);
+        }
+        scroll = 0; events = 0;
+        return m;
     }
     public void Dispose() => DestroyHandle();
 }
@@ -95,6 +149,8 @@ sealed class FullScreen
 {
     readonly Settings settings;
     P2? last;
+    P2? visiblePoint;
+    double finishPressUntil;
     double lastActive, hiddenSince = double.NaN, typingUntil;
     bool typingHidden;
     public FullScreen(Settings settings) { this.settings = settings; }
@@ -137,13 +193,41 @@ sealed class FullScreen
         return (cursor.flags & (showing | suppressed)) != showing || cursor.cursor == IntPtr.Zero;
     }
 
-    public void Reset() { last = null; hiddenSince = double.NaN; typingUntil = 0; typingHidden = false; }
+    void ResetIdle() { last = null; hiddenSince = double.NaN; typingUntil = 0; typingHidden = false; }
+    public void Reset() { ResetIdle(); visiblePoint = null; finishPressUntil = 0; }
+
+    // A menu can disappear and lock the pointer on the very same button-down.
+    // Only the closing click may finish. Gameplay must never prolong the wait.
+    public bool Route(bool fullScreen, bool hidden, ref MouseSample m, double now, bool locked = false,
+                      bool desktop = false, bool textCursor = false, bool mouseInput = false)
+    {
+        bool rest = ShouldRest(fullScreen, hidden, m, now, locked, desktop, textCursor, mouseInput);
+        if (desktop || !settings.cornerCapture) { visiblePoint = null; finishPressUntil = 0; return rest; }
+        if (!locked && (!hidden || typingHidden))
+        {
+            visiblePoint = m.p;
+            if (m.Pressed) finishPressUntil = now + 0.32;
+            return rest;
+        }
+        var input = new MouseSample { p = m.p };
+        if (visiblePoint is P2 previous && m.Pressed)
+        {
+            input.leftClicks = m.leftClicks; input.rightClicks = m.rightClicks; input.otherClicks = m.otherClicks;
+            // Prefer the event coordinates unless Windows already reports the lock point.
+            var press = m.pressedAt ?? previous;
+            input.pressedAt = locked && press.x == m.p.x && press.y == m.p.y ? previous : press;
+            finishPressUntil = now + 0.32;
+        }
+        visiblePoint = null;
+        m = input;
+        return rest && now >= finishPressUntil;
+    }
 
     public bool ShouldRest(bool fullScreen, bool hidden, MouseSample m, double now, bool locked = false, bool desktop = false,
                            bool textCursor = false, bool mouseInput = false)
     {
         if (desktop) { Reset(); return false; }
-        if (locked) { Reset(); return settings.cornerCapture; }
+        if (locked) { ResetIdle(); return settings.cornerCapture; }
         // Editors can hide the pointer between keystrokes. Browser fields may have no Win32 caret.
         if (mouseInput) { typingUntil = 0; typingHidden = false; }
         if (!hidden) typingHidden = false;
@@ -160,7 +244,7 @@ sealed class FullScreen
         if (!fullScreen || !settings.cornerIdle) { last = null; return false; }
         // Use the on-screen position. Raw mouse input can move a camera while the pointer stays put.
         if (!last.HasValue || last.Value.x != m.p.x || last.Value.y != m.p.y ||
-            m.left || m.right || m.other || m.leftClicks + m.rightClicks + m.otherClicks > 0 || m.scroll != 0 || m.typed) lastActive = now;
+            m.left || m.right || m.other || m.Pressed || m.scroll != 0 || m.typed) lastActive = now;
         last = m.p;
         return now - lastActive >= 2;
     }
@@ -187,8 +271,6 @@ sealed class Overlay
     }
     public void Stop() { if (thread == null) return; stop = true; if (Thread.CurrentThread != thread) thread.Join(3000); thread = null; HasYarn = false; SystemPointer.Restore(); }
     public void ToggleYarn() => todo.Enqueue(() => { if (yarn.Present) yarn.Remove(); else yarn.Toss(); });
-
-    static bool Down(int key) => (Native.GetAsyncKeyState(key) & 0x8000) != 0;
 
     void Loop()
     {
@@ -231,7 +313,7 @@ sealed class Overlay
                 {
                     // The menu and its submenus own the pointer. Discard their clicks
                     // and keystrokes, including the click that dismisses the menu.
-                    ears.left = ears.right = ears.other = ears.events = 0; ears.scroll = 0;
+                    ears.Read(at, S, swapped);
                     lastInput = 0;
                     if (inTray != paused)
                     {
@@ -269,21 +351,15 @@ sealed class Overlay
                 // Something was typed if Windows saw input and the mouse did nothing. No key is ever read.
                 // Windows hides clicks in administrator programs from us, so there the guess would be wrong.
                 bool mouseInput = ears.events != 0;
+                var m = ears.Read(at, S, swapped);
+                mouseInput |= m.Pressed;
                 var li = new Native.LASTINPUT { size = 8 }; Native.GetLastInputInfo(ref li); bool typed = lastInput != 0 && li.time != lastInput && !mouseInput && !deaf; lastInput = li.time;
-                MouseSample m;
                 if (script != null) { scripted += dt; if (!(script(scripted) is MouseSample x)) { done?.Invoke(); return; } m = x; }
                 else
                 {
-                    m = new MouseSample { p = new P2(at.x / S, -at.y / S), left = Down(swapped ? 2 : 1), right = Down(swapped ? 1 : 2), other = Down(4), leftClicks = swapped ? ears.right : ears.left, rightClicks = swapped ? ears.left : ears.right, otherClicks = ears.other, scroll = ears.scroll, volume = said, busy = busy, small = menu, typed = typed };
-                    if (m.leftClicks + m.rightClicks + m.otherClicks > 0)
-                    {
-                        var press = m.leftClicks > 0 ? (swapped ? ears.rightAt : ears.leftAt) :
-                                    m.rightClicks > 0 ? (swapped ? ears.leftAt : ears.rightAt) : ears.otherAt;
-                        m.pressedAt = new P2(press.x / S, -press.y / S);
-                    }
+                    m.volume = said; m.busy = busy; m.small = menu; m.typed = typed;
                     said = null;
                 }
-                ears.left = ears.right = ears.other = ears.events = 0; ears.scroll = 0;
 
                 double k = model.set.size / 100; follower.size = k; follower.allowSleep = model.set.naps; follower.toy = Toys.Read(model.set.toy);
                 follower.allowRoam = model.set.roam;
@@ -310,7 +386,7 @@ sealed class Overlay
                         }
                     }
                 }
-                bool rest = activity.ShouldRest(fullScreen, hidden, m, now, locked, desktop, textCursor, mouseInput);
+                bool rest = activity.Route(fullScreen, hidden, ref m, now, locked, desktop, textCursor, mouseInput);
                 P2? corner = rest && FullScreen.Display(at) is Native.RECT screen ? new P2(screen.r / S, -screen.b / S) : (P2?)null;
                 var was = follower.pos; follower.step(dt, m, corner);
                 if (!away && script == null && follower.cue is Act cue) model.Sound(cue);

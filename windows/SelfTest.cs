@@ -229,8 +229,92 @@ static class SelfTest
         Check("keep clear of gaps between offset monitors", screens.Fit(new P2(-2, -100), 1, cat, false).x <= -50);
     }
 
+    static void MenuInputTest()
+    {
+        var goal = new Native.POINT { x = 386, y = 98 };
+        var moved = new Native.POINT { x = 740, y = 542 };
+        foreach (int mask in new[] { 1, 4, 16 })
+        {
+            var button = new MouseButton();
+            Check($"polled button {mask} fires once per press", button.Read(true, goal) == 1 &&
+                button.Point.x == goal.x && button.Read(true, moved) == 0 && button.Read(false, moved) == 0 &&
+                button.Read(true, moved) == 1 && button.Point.x == moved.x);
+            button.Raw(mask, mask, moved);
+            Check($"delayed raw button {mask} does not double click", button.Read(true, moved) == 0);
+            button.Raw(mask << 1, mask, goal);
+            button.Read(false, goal);
+            button.Raw(mask | mask << 1, mask, goal);
+            Check($"quick raw button {mask} between frames keeps the press point",
+                button.Read(false, moved) == 1 && button.Point.x == goal.x);
+            button.Raw(mask, mask, goal);
+            Check($"delayed button state {mask} does not double click",
+                button.Read(false, moved) == 1 && button.Read(true, moved) == 0);
+        }
+        foreach (bool locked in new[] { false, true })
+        foreach (int close in new[] { 0, 1, 5 })
+        {
+            var activity = new FullScreen(new Settings());
+            var f = Fresh();
+            var m = At(500, 500);
+            activity.Route(true, false, ref m, 0);
+            int sounds = 0, hits = 0;
+            bool parked = false;
+            for (int i = 0; i < 60; i++)
+            {
+                bool captured = i >= close;
+                m = captured ? At(960, 540) : At(500, 500);
+                if (i == 0)
+                {
+                    m.leftClicks = 1; m.left = true;
+                    m.pressedAt = locked ? m.p : new P2(500, 500);
+                }
+                if (i > close) { m.rightClicks = 1; m.right = true; }
+                parked = activity.Route(true, captured, ref m, (i+1) / 60.0, locked && captured);
+                f.step(1 / 60.0, m, parked ? new P2(1920, 0) : (P2?)null);
+                if (f.cue.HasValue) sounds++;
+                if (f.Contact is P2 p && p.x == 500 && p.y == 500 && f.anim.act == Act.leftPaw) hits++;
+            }
+            Check($"menu click before capture at frame {close}, lock {locked}", hits >= 3 && sounds == 1 && parked);
+        }
+    }
+
     static void PointerTest()
     {
+        foreach (int fps in new[] { 30, 60, 144 })
+        {
+            // A menu can recenter the cursor before it lets go of the button.
+            var f = Fresh();
+            var button = new P2(500, 500);
+            int hits = 0;
+            bool dragged = false;
+            for (int i = 0; i < fps; i++)
+            {
+                var m = At(940, 200);
+                m.left = i < fps * .09;
+                if (i == 0) { m.leftClicks = 1; m.pressedAt = button; }
+                f.step(1.0 / fps, m);
+                if (f.Contact is P2 p && p.x == button.x && p.y == button.y) hits++;
+                dragged |= f.anim.act == Act.drag;
+            }
+            Check($"held press survives recentering at {fps} fps", hits >= 2 && !dragged);
+
+            // Rapid presses should not keep resetting the lift before a paw ever lands.
+            f = Fresh();
+            bool first = false, second = false;
+            for (int i = 0; i < fps; i++)
+            {
+                var m = At(i < fps / 10 ? 500 : 520, 500);
+                if (i == 0) m.leftClicks = 1;
+                if (i == fps / 10) m.rightClicks = 1;
+                f.step(1.0 / fps, m);
+                if (f.Contact is P2 p)
+                {
+                    first |= f.anim.act == Act.leftPaw && p.x == 500;
+                    second |= first && f.anim.act == Act.rightPaw && p.x == 520;
+                }
+            }
+            Check($"both quick menu presses land in order at {fps} fps", first && second);
+        }
         foreach (var action in new[] { Act.leftPaw, Act.rightPaw, Act.bothPaws })
         foreach (int fps in new[] { 30, 60, 144 })
         {
@@ -241,7 +325,7 @@ static class SelfTest
             for (int i = 0; i < fps*5; i++)
                 f.step(dt, new MouseSample { p = new P2(960,-540), leftClicks = 1 }, new P2(1920, -1080));
             var goal = new P2(810,-470);
-            int hits = 0;
+            int hits = 0; bool visible = true;
             for (int i = 0; i < fps*2; i++)
             {
                 var m = At(1010, -540);
@@ -254,11 +338,13 @@ static class SelfTest
                 }
                 f.step(dt, m);
                 if (f.anim.act != action || !f.Contact.HasValue) continue;
+                visible &= M.sin(f.anim.heading) < -0.25 && Math.Abs(M.cos(f.anim.heading)) > 0.45;
                 var paw = Still.Frame(f.anim, Style.Builtins[0]).paw;
                 double error = M.hypot(f.pos.x + f.size*(paw.x - Rig.OriginX) - goal.x, f.pos.y + f.size*(paw.y - Rig.OriginY) - goal.y);
                 miss = hits++ == 0 ? error : Math.Max(miss, error);
             }
             Check($"pause menu {action} returns to the press at {fps} fps", hits > 1 && miss < .01, miss);
+            Check($"pause menu {action} shows the front paw at {fps} fps", visible && hits > 0);
         }
         foreach (double size in new[] { 0.36, 0.72, 1.0, 1.5 })
         foreach (var action in new[] { Act.leftPaw, Act.rightPaw, Act.bothPaws })
@@ -374,7 +460,7 @@ static class SelfTest
 
     public static bool Logic(string path)
     {
-        FullScreenTest(); MotionTest(); TypingTest(); EdgeTest(); PointerTest(); PowersTest(); UpdatesTest();
+        FullScreenTest(); MotionTest(); TypingTest(); EdgeTest(); MenuInputTest(); PointerTest(); PowersTest(); UpdatesTest();
         var f = Fresh(); Check("settles to idle", f.anim.act == Act.idle, f.anim.act);
         Check("rests near the pointer with a gap", f.gap > 26 && f.gap < 39, f.gap);
         foreach (var (n, x, y) in new[] { ("right", 900.0, 500.0), ("left", 100, 500), ("up", 500, 900), ("down", 500, 100) }) { f = Fresh(); var r = Go(0.6, f, (t, i) => At(x, y)); Check("runs " + n, r.Contains(Act.run)); Check("catches up " + n, M.hypot(f.pos.x - x, f.pos.y - y) < 45, f.gap); }

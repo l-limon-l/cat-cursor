@@ -11,6 +11,7 @@ struct MouseSample
     public P2 p;
     public bool left, right, other;                     // currently held
     public int leftClicks, rightClicks, otherClicks;    // new presses since last frame
+    public bool Pressed => leftClicks + rightClicks + otherClicks > 0;
     public P2? pressedAt;                // button-down point even if the pointer has already moved
     public double scroll;
     public float? volume;                               // set when the volume just changed
@@ -42,9 +43,10 @@ sealed class Follower
     public double size = 1;             // points per rig unit
     public bool allowSleep = true, allowRoam = true;
     public bool Roaming { get; private set; }
-    P2 roamFrom, tapSpot;
+    P2 roamFrom, tapSpot, nextSpot;
     int roamDir;
-    Act? pendingTap;
+    Act? pendingTap, nextTap;
+    double downSince;
     public P2? Contact { get; private set; }
     public Plaything toy = Plaything.none;      // what it plays with when nothing happens
     public double calm; double playFrom = 12, playFor = 15;   // calm: no mouse and no keyboard
@@ -101,7 +103,7 @@ sealed class Follower
         // The foreground app owns the mouse. Ignore gameplay input while the cat is in its corner.
         if (resting != corner.HasValue)
         {
-            resting = corner.HasValue; last = downAt = null; trail = pos; dragging = false; pendingTap = null;
+            resting = corner.HasValue; last = downAt = null; trail = pos; dragging = false; pendingTap = nextTap = null;
             reversals.Clear(); dirX = runX = idle = calm = watchUntil = 0; scrollIdle = 9;
             speedLimit = velocity = 0;
             routine.Reset();
@@ -113,7 +115,7 @@ sealed class Follower
         clock += dt; cooldown -= dt; cue = null;
         var from = last ?? m.p; last = m.p;
         double dx = m.p.x - from.x, moved = hypot(dx, m.p.y - from.y), wasIdle = idle;
-        if (moved > 0.5 || m.leftClicks + m.rightClicks + m.otherClicks > 0 || m.scroll != 0) idle = 0; else idle += dt;
+        if (moved > 0.5 || m.Pressed || m.scroll != 0) idle = 0; else idle += dt;
         if (idle == 0 || m.left || m.right || m.other || m.volume != null) watchUntil = 0;
         else if (m.typed && m.watch is P2 focus) Watch(m, focus);
         bool watching = clock < watchUntil;
@@ -135,12 +137,25 @@ sealed class Follower
         }
         Roaming = roam;
 
-        if (m.leftClicks > 0) downAt = m.pressedAt ?? m.p;
-        if (!m.left) { downAt = null; dragging = false; } else if (downAt is P2 d && hypot(m.p.x - d.x, m.p.y - d.y) > 6) dragging = true;
-        Act? click = m.leftClicks > 0 ? Act.leftPaw : m.rightClicks > 0 ? Act.rightPaw : m.otherClicks > 0 ? Act.bothPaws : (Act?)null;
-        if (click.HasValue) { tapSpot = m.pressedAt ?? m.p; pendingTap = cue = click; }
-        bool tapping = act == Act.leftPaw || act == Act.rightPaw || act == Act.bothPaws;
-        if (dragging || resting || watching || m.scroll != 0) pendingTap = null;
+        // A game may warp the cursor while the button is still down. Give
+        // the paw time to land before turning a sustained hold into a drag.
+        if (m.leftClicks > 0) { downAt = m.pressedAt ?? m.p; downSince = clock; dragging = false; }
+        if (!m.left) { downAt = null; dragging = false; }
+        else if (downAt is P2 d && clock - downSince >= 0.18 && hypot(m.p.x - d.x, m.p.y - d.y) > 6) dragging = true;
+
+        bool tapping = act.IsTap();
+        if (m.Pressed)
+        {
+            // Keep one follow-up while the paw is up. A burst cannot cancel
+            // every impact or leave a long backlog after the user stops.
+            nextSpot = m.pressedAt ?? m.p;
+            nextTap = cue = m.leftClicks > 0 ? Act.leftPaw : m.rightClicks > 0 ? Act.rightPaw : Act.bothPaws;
+        }
+        if (dragging || resting || watching) pendingTap = nextTap = null;
+        if (nextTap.HasValue && (!tapping || anim.t >= 0.18f))
+        {
+            pendingTap = nextTap; tapSpot = nextSpot; nextTap = null;
+        }
         bool strike = !dragging && !resting && !watching && !roam && (pendingTap.HasValue || tapping && anim.t < 0.3f);
         if (strike) m.p = tapSpot;
         Contact = null;
@@ -176,14 +191,19 @@ sealed class Follower
         else if (chasing) wanted = Rig.GroundHeading(to.x, to.y + (direct ? 0 : 1));
         else if (watching) wanted = watchRight ? -0.8f : -2.35f;
         else if (resting) wanted = Math.Abs(dx) > 0.01 ? (dx > 0 ? -0.1f : -PI + 0.1f) : -2.35f;
-        else if (!strike)
+        else if (strike)
         {
-            // Finish a swing facing the press before following the moving pointer.
+            // Show the striking paw even after running up to a menu from below.
+            // Keep the approach side throughout the swing.
+            wanted = cos(wanted) < 0 ? -PI + 0.58f : -0.58f;
+        }
+        else
+        {
             if (m.edgeFacing != 0 && idle > 0.12) wanted = m.edgeFacing > 0 ? -0.52f : -PI + 0.52f;
             else if (leash > reachLeash && moved > 0) wanted = Rig.GroundHeading(px, py);
             else if (idle > 0.35 && !m.left && act != Act.fall && act != Act.purr) wanted = cos(wanted) <= 0 ? -2.35f : -0.8f;
         }
-        bool locked = !resting && !watching && (act == Act.fall || act == Act.purr) && !anim.finished;
+        bool locked = !strike && !resting && !watching && (act == Act.fall || act == Act.purr) && !anim.finished;
         if (!locked)
         {
             float turn = wrapAngle(wanted - anim.heading);
@@ -233,7 +253,6 @@ sealed class Follower
         anim.push = clamp((float)(push / dt) / 2200, -1, 1);
 
         // Pick the move, most urgent first.
-        anim.held = m.left || m.right || m.other;
         if (m.scroll != 0) scrollAmount = m.scroll;
         scrollIdle = m.scroll != 0 ? 0 : scrollIdle + dt;
         bool moving = alongLine || unit > (act == Act.walk || act == Act.run ? 9 : 17) || err > 9 * k;
@@ -252,6 +271,7 @@ sealed class Follower
             if (err > 45 * k) anim.play(stride);
             else { anim.play(tap, true); pendingTap = null; }
         }
+        else if (strike) { }   // Finish contact before another reaction can interrupt it.
         else if (shake is Act s)
         {
             if (s == Act.fall) { anim.heading = cos(anim.heading) <= 0 ? -2.75f : -0.4f; wanted = anim.heading; }
@@ -288,6 +308,7 @@ sealed class Follower
         else if (idle > 6) { if (idle > nextStretch) { nextStretch = idle + random(14, 24); anim.play(Act.stretch, true); } else anim.play(Act.sit); }
         else anim.play(Act.idle);
 
+        anim.held = !nextTap.HasValue && (anim.act == Act.leftPaw ? m.left : anim.act == Act.rightPaw ? m.right : anim.act == Act.bothPaws && m.other);
         anim.Travel((float)groundSpeed);
         anim.step((float)dt);
         if (strike && !pendingTap.HasValue && anim.t >= 0.09f && anim.t < 0.3f)

@@ -22,7 +22,7 @@ static class Effects
     }
     static readonly System.Collections.Generic.Dictionary<string, FontFamily> fonts = new System.Collections.Generic.Dictionary<string, FontFamily>();
 
-    public static bool Active(Animator a) => a.toyShow > 0.02f || a.act == Act.leftPaw || a.act == Act.rightPaw || a.act == Act.bothPaws || a.act == Act.sleep || a.act == Act.meow || a.act == Act.purr || a.act == Act.fall;
+    public static bool Active(Animator a) => a.toyShow > 0.02f || a.act.IsTap() || a.act == Act.sleep || a.act == Act.meow || a.act == Act.purr || a.act == Act.fall;
 
     /// Sets up `g` so that canvas units, y up, land on the picture.
     public static void Setup(Graphics g, int h, float scale, float ox = 0, float oy = 0)
@@ -43,12 +43,12 @@ static class Effects
         {
             case Act.leftPaw: case Act.rightPaw: case Act.bothPaws:
             {
-                float k = (t - 0.09f) / 0.3f; if (k <= 0 || k >= 1) break;
+                float k = (t - 0.12f) / 0.26f; if (k <= 0 || k >= 1) break;
                 double way = Math.Atan2(Math.Sin(a.heading) * 0.42, Math.Cos(a.heading));
                 for (int i = -2; i <= 2; i++)
                 {
-                    double q = way + i * 0.5; float r0 = 9 + 7 * k, r1 = r0 + 7 * (1 - k * 0.6f), ux = Cos(q), uy = Sin(q) * 0.75f;
-                    Line(g, new[] { new PointF(f.paw.x + ux * r0, f.paw.y + uy * r0), new PointF(f.paw.x + ux * r1, f.paw.y + uy * r1) }, Grey(0.1, 1 - k), 1.7f, Fade(White, 0.8 * (1 - k)));
+                    double q = way + i * 0.52; float r0 = 10 + 9 * k, r1 = r0 + 10 * (1 - k * 0.6f), ux = Cos(q), uy = Sin(q) * 0.8f;
+                    Line(g, new[] { new PointF(f.paw.x + ux * r0, f.paw.y + uy * r0), new PointF(f.paw.x + ux * r1, f.paw.y + uy * r1) }, Fade(White, 1 - k*k), 2.5f, Grey(0.08, 0.85 * (1 - k*k)));
                 }
                 break;
             }

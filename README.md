@@ -31,6 +31,8 @@ The cat leaves room around the pointer. It reaches for the spot where you presse
 
 After seven seconds of quiet, the cat can scoot a short distance on its bottom and look back. Move the mouse to call it back. Disable **Cursor → Wander near an idle pointer** to keep it beside you.
 
+When a menu closes and the app immediately hides or locks the pointer, the cat gets a moment to finish its tap on the menu button. Clicks during play leave the cat in its corner. If Windows skips a mouse notification, the cat can still react when it sees the button go down.
+
 In **Cursor → Go to the corner**, choose when the cat moves to the lower right of the display.
 
 - **When an app hides or locks the pointer** is on by default. It works in windowed games and in full screen. It ignores brief cursor changes.
