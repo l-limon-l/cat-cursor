@@ -18,7 +18,7 @@ jobs:
         shell: pwsh
         run: |
           $zip = 'v1.6.12/Cat-Cursor-Windows.zip'
-          if ((Get-FileHash $zip).Hash -ne '427c81687b7936f735f5aba775a58eda768cda4a1da6525da15a386981385f7f') { throw 'Archive mismatch' }
+          if ((Get-FileHash $zip).Hash -ne '30f085b98429f0634bcefd3cd9e0fb38ad92ed0b2e1dbae2770e19faf0ba7e7b') { throw 'Archive mismatch' }
           Expand-Archive $zip -DestinationPath app
           $exe = (Resolve-Path 'app/Cat Cursor.exe').Path
           $identity = [Reflection.AssemblyName]::GetAssemblyName($exe)
@@ -50,5 +50,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          test "$(gh release view v1.6.12 --json isDraft,targetCommitish -q '.isDraft and (.targetCommitish == "5a55c71d5860d66c2de3362401026b07626db034")')" = true
-          gh release upload v1.6.12 v1.6.12/Cat-Cursor-Windows.zip v1.6.12/Cat-Cursor-Preview.mp3 v1.6.12/Cat-Cursor-Sounds.zip
+          test "$(gh release view v1.6.12 --json isDraft,targetCommitish -q '.isDraft and (.targetCommitish == "f6b8aa9cfd5c0b977fdc070b1ff2c6ca27660e9f")')" = true
+          gh release upload v1.6.12 v1.6.12/Cat-Cursor-Windows.zip --clobber
