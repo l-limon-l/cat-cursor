@@ -1,0 +1,72 @@
+name: Verify public update from Cat Cursor 1.6.3 to 1.6.4
+on:
+  push:
+    branches: [release-assets]
+    paths: ['.github/workflows/verify-update-v1.6.4.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  update:
+    if: github.repository == 'l-limon-l/cat-cursor'
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - name: Get the original 1.6.3 Windows build
+        uses: actions/download-artifact@v4
+        with:
+          name: windows
+          run-id: 52746940205
+          github-token: ${{ github.token }}
+          path: original
+      - name: Check for updates with the shipped .NET Framework client
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = (Resolve-Path 'original/windows/out/Cat Cursor.exe').Path
+          if ((Get-FileHash $exe).Hash -ne '8e703df73ce146469c34ba1b5089caa5fa57ccb533bf027a04dba28b169acb44') { throw 'Unexpected client' }
+          $app = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes($exe))
+          $feed = $app.GetType('ReleaseFeed', $true)
+          $current = $feed.GetField('Current').GetValue($null)
+          "Installed $current"
+          $update = $feed.GetMethod('Latest').Invoke($null, $null)
+          if (!$update) { throw 'No newer version returned by public feed' }
+          $next = $feed.GetField('Version').GetValue($update)
+          $bytes = $feed.GetField('Exe').GetValue($update)
+          $hash = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($bytes)).Replace('-', '')
+          if ($hash -ne '96b45597b8b15159a3f3c5bf5d3d1975ea968312c08cff9963bd154d6ee76cd6' -or $next -ne [version]'1.6.4.0') { throw 'Wrong update' }
+          "PASS $current discovered and verified $next from the public release"
+      - name: Run the actual automatic restart on an idle Windows desktop
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type -TypeDefinition @'
+          using System.Runtime.InteropServices;
+          public static class DesktopInput {
+              [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint x, uint y, uint data, System.UIntPtr extra);
+          }
+          '@
+          $exe = (Resolve-Path 'original/windows/out/Cat Cursor.exe').Path
+          $form = New-Object System.Windows.Forms.Form
+          $form.Show()
+          $form.Activate()
+          [DesktopInput]::mouse_event(1,2,1,0,[UIntPtr]::Zero)
+          $old = Start-Process $exe -ArgumentList '--background' -PassThru
+          try {
+            for ($i=0; $i -lt 1200; $i++) {
+              [System.Windows.Forms.Application]::DoEvents()
+              Start-Sleep -Milliseconds 100
+              if ($i % 20 -ne 0 -or !$old.HasExited) { continue }
+              $running = @(Get-Process 'Cat Cursor' -ErrorAction SilentlyContinue | Where-Object Path -eq $exe)
+              if ($running.Count -eq 2 -and !(Get-ChildItem -Force 'original/windows/out/.CatCursor-*')) { break }
+            }
+            if (!$old.HasExited) { throw 'Automatic restart did not begin' }
+            $version = [Reflection.AssemblyName]::GetAssemblyName($exe).Version
+            if ($running.Count -ne 2 -or $version -ne [version]'1.6.4.0' -or (Get-FileHash $exe).Hash -ne '96b45597b8b15159a3f3c5bf5d3d1975ea968312c08cff9963bd154d6ee76cd6') { throw 'Automatic install failed' }
+            "PASS original 1.6.3 restarted into $version after about $([int]($i/10)) seconds"
+          } finally {
+            $form.Close()
+            Get-Process 'Cat Cursor' -ErrorAction SilentlyContinue | Where-Object Path -eq $exe | Stop-Process -Force
+            Get-ChildItem "$env:APPDATA\Cat Cursor" -Filter '*error*.txt' -ErrorAction SilentlyContinue | Get-Content
+          }
