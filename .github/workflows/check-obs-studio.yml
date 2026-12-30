@@ -85,7 +85,7 @@ jobs:
             Get-ChildItem "$conf\logs" -ErrorAction SilentlyContinue | Get-Content | Where-Object { $_ -match 'D3D11|adapter|error|failed|obs-browser|WebSocket server|Startup complete' -and $_ -notmatch 'http:|password' } | Select-Object -Last 24
           }
       - uses: actions/upload-artifact@v4
-        if: success()
+        if: always()
         with:
           name: obs-studio
-          path: screens/obs-studio.png
+          path: screens/obs-*.png
