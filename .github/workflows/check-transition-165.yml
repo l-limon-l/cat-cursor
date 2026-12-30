@@ -1,0 +1,92 @@
+name: Test 1.6.4 updater against administrator manifest
+on:
+  push:
+    branches: [release-assets]
+    paths: ['.github/workflows/check-transition-165.yml']
+permissions:
+  contents: read
+jobs:
+  updater:
+    runs-on: windows-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 5defa1815dec2cad658848e6a7488ef9a1a66add
+          path: old
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ea93ab3b92132a773d0692dae85fd4d585e87ad5
+          path: new
+          persist-credentials: false
+      - name: Exercise the old client with an offline release fixture
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          dotnet build new/windows -c Release -o current -v q
+          if ($LASTEXITCODE) { exit 1 }
+          # Use the existing integrity check, without its overlay test.
+          $code = (Get-Content checks/MenuInput.cs -Raw).Split('    static void Pump', [StringSplitOptions]::None)[0]
+          $code += @'
+              static int Main(string[] args) {
+                  if (args.Length != 1) return Program.Main(args);
+                  string result = Path.Combine(Dir,"result.txt");
+                  try {
+                      string levels = CheckLevel(args[0] == "basic");
+                      Environment.SetEnvironmentVariable("CATCURSOR_DIR", Path.Combine(Dir,"settings"));
+                      var release = ReleaseFeed.Check(ReleaseFeed.Current, (url,limit) =>
+                          File.ReadAllBytes(Path.Combine(Dir, url.EndsWith("/latest") ? "release.json" : "package.zip")));
+                      string state;
+                      try { state = "prepared=" + UpdateInstall.Prepare(release); }
+                      catch (System.ComponentModel.Win32Exception e) { state = "win32=" + e.NativeErrorCode; }
+                      File.WriteAllText(result, levels + " " + state);
+                      return 0;
+                  }
+                  catch (Exception e) { File.WriteAllText(result, e.ToString()); return 1; }
+              }
+          }
+          '@
+          Set-Content old/windows/UpgradeTest.cs $code
+          dotnet build old/windows -c Release -o original -p:StartupObject=MenuInput -v q
+          if ($LASTEXITCODE) { exit 1 }
+          $new = "$pwd\current\Cat Cursor.exe"
+          $zip = "$pwd\original\package.zip"
+          Compress-Archive -Path $new,"$new.config" -DestinationPath $zip
+          $asset = @{ name='Cat-Cursor-Windows.zip'; size=(Get-Item $zip).Length; digest='sha256:'+(Get-FileHash $zip).Hash; browser_download_url="https://github.com/l-limon-l/cat-cursor/releases/download/v1.6.5/Cat-Cursor-Windows.zip" }
+          @{tag_name='v1.6.5';draft=$false;prerelease=$false;assets=@($asset)} | ConvertTo-Json -Depth 5 | Set-Content original/release.json -Encoding utf8NoBOM
+          $uac = Get-ItemPropertyValue 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -Name EnableLUA
+          "Windows EnableLUA $uac"
+          foreach ($mode in 'normal','basic') {
+            $dir = "$pwd\$mode"
+            Copy-Item original $dir -Recurse
+            $app = "$dir\UpgradeTest.exe"
+            Move-Item "$dir\Cat Cursor.exe" $app
+            Move-Item "$dir\Cat Cursor.exe.config" "$app.config"
+            New-Item "$dir\settings" -ItemType Directory | Out-Null
+            '{"enabled":false,"selected":"siamese","hideInCaptures":true}' | Set-Content "$dir\settings\settings.json" -Encoding ascii
+            if ($mode -eq 'normal') { Start-Process $app -ArgumentList $mode } else { runas /trustlevel:0x20000 "$app basic" }
+            try {
+              for ($i=0; $i -lt 220 -and !(Test-Path "$dir\result.txt"); $i++) { Start-Sleep -Milliseconds 125 }
+              $result = Get-Content "$dir\result.txt" -Raw
+              "$mode $result"
+              if ($result -match 'prepared=True') {
+                for ($i=0; $i -lt 120; $i++) {
+                  Start-Sleep -Milliseconds 250
+                  if ((Get-FileHash $app).Hash -eq (Get-FileHash $new).Hash -and !(Get-ChildItem -Force "$dir\.CatCursor-*")) { break }
+                }
+                if ((Get-FileHash $app).Hash -ne (Get-FileHash $new).Hash) { throw 'The executable was not replaced' }
+                if ((Get-Content "$dir\settings\settings.json" -Raw | ConvertFrom-Json).selected -ne 'siamese') { throw 'Style changed' }
+                "PASS $mode 1.6.4 to 1.6.5 with settings preserved"
+              } elseif ($mode -eq 'basic' -and $result -match 'win32=740') {
+                if ((Get-FileHash $app).Hash -ne (Get-FileHash 'original\Cat Cursor.exe').Hash) { throw 'Original was changed' }
+                "PASS a standard copy cannot request elevation in the background and stays on 1.6.4"
+              } else { throw 'Unexpected transition result' }
+            } finally {
+              Get-Process UpgradeTest -ErrorAction SilentlyContinue | Where-Object Path -eq $app | Stop-Process -Force
+              Start-Sleep 1
+            }
+          }
